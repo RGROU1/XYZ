@@ -829,3 +829,38 @@ a{color:inherit}
 .dx-page mark.dx-search{background:rgba(224,168,74,.35);outline-color:var(--warn)}
 .dx-page .dx-flash{background:rgba(179,65,58,.12);transition:background .3s}
 @media (max-width:760px){.dx-page{padding:20px 16px}}
+
+/* Calendário por estado (Home): estado × dia, laranja, seleção com contorno laranja */
+.ucal{margin-top:16px;--ag:var(--warn)}
+.uc-ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.uc-wrap{overflow-x:auto;padding:6px 18px 14px}
+.uc{border-collapse:separate;border-spacing:3px;font-size:12px;min-width:100%}
+.uc th,.uc td{padding:0;text-align:center;font-weight:600}
+.uc thead th button{border:0;background:none;display:grid;justify-items:center;line-height:1.1;padding:3px 2px;border-radius:6px;width:100%;min-width:26px;font-size:12px;font-variant-numeric:tabular-nums;font-weight:700}
+.uc thead th small{font-size:9.5px;color:var(--muted);font-weight:600}
+.uc thead th.we button{color:var(--muted)}
+.uc thead th.today button{box-shadow:inset 0 0 0 1.5px var(--fg)}
+.uc-c{text-align:left!important;position:sticky;left:0;background:var(--panel);z-index:1}
+.uc-c button{border:0;background:none;font-weight:800;font-size:12px;padding:4px 8px;border-radius:6px;min-width:44px;text-align:left}
+.uc thead button.on,.uc-c button.on{outline:2px solid var(--ag);outline-offset:-1px;background:color-mix(in srgb,var(--ag) 12%,var(--panel))}
+.uc-x{display:grid;place-items:center;height:26px;min-width:26px;border-radius:5px;border:0;padding:0;background:var(--wash);font-family:var(--f-mono);font-size:11.5px;font-weight:700;color:var(--fg)}
+.uc-x[data-l="1"]{background:color-mix(in srgb,var(--ag) 25%,var(--panel))}
+.uc-x[data-l="2"]{background:color-mix(in srgb,var(--ag) 45%,var(--panel))}
+.uc-x[data-l="3"]{background:color-mix(in srgb,var(--ag) 70%,var(--panel));color:#fff}
+.uc-x[data-l="4"]{background:var(--ag);color:#fff}
+.uc-x.lit{box-shadow:inset 0 0 0 1.5px var(--ag)}
+.uc-x.on{outline:2.5px solid var(--ag);outline-offset:1px;box-shadow:0 0 0 4px color-mix(in srgb,var(--ag) 25%,transparent)}
+button.uc-x:hover{outline:2px solid var(--ag);outline-offset:1px}
+.uc-t{color:var(--muted);font-family:var(--f-mono);font-size:11px;padding:0 6px!important}
+.uc tfoot th,.uc tfoot td{padding-top:4px!important;border-top:1px solid var(--line)}
+.uc-list{display:grid;gap:6px;padding:0 18px 16px}
+.uc-it{display:grid;grid-template-columns:4px minmax(0,1fr) auto;grid-template-rows:auto auto;column-gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px;color:inherit;text-decoration:none}
+.uc-it:hover{border-color:var(--ag)}
+.uc-it .stripe{grid-row:1/3;align-self:stretch;border-radius:3px;background:var(--cc,var(--brand))}
+.uc-it .uc-o{font-weight:600;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.uc-it small{grid-column:2;color:var(--muted);font-size:12px}
+.uc-it b{grid-row:1/3;grid-column:3;font-family:var(--f-mono)}
+.uc-more{color:var(--muted);font-size:12px;padding-left:4px}
+.ag-f{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 18px;border-top:1px solid var(--line);margin-bottom:8px}
+.ag-f .sum{flex:1;font-size:13px;color:var(--muted);min-width:0}.ag-f .sum b{color:var(--fg)}
+@media (max-width:760px){.ag-f{flex-direction:column;align-items:stretch}.ag-f .btn{justify-content:center}}
