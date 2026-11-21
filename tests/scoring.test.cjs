@@ -38,3 +38,22 @@ test('duplicatas e expressões contidas não inflam o score', () => {
   const combined=scoreOpportunity(text,[term('dispensário eletrônico de medicamentos'),term('DISPENSARIO ELETRONICO DE MEDICAMENTOS'),term('dispensário eletrônico')],segments).score;
   assert.equal(original,combined);
 });
+
+test('menção à área de resíduos não comprova equipamento de tratamento', () => {
+  const result=scoreOpportunity('Aquisição de freezer para resíduos de serviços de saúde',
+    [{termo:'resíduos de serviços de saúde',peso:1,grupo_vocabulario_id:'rss'}],
+    [{id:'rss',nome:'RSS Ambiental',grupo_vocabulario_id:'rss'}]);
+  assert.ok(result.score<30);
+});
+test('equipamento de tratamento recebe evidência específica', () => {
+  const result=scoreOpportunity('Aquisição de autoclave a vapor para tratamento de resíduos hospitalares',
+    [{termo:'autoclave a vapor',peso:1,grupo_vocabulario_id:'rss'}],
+    [{id:'rss',nome:'RSS Ambiental',grupo_vocabulario_id:'rss'}]);
+  assert.ok(result.score>=30);
+});
+test('serviço de refeições não equivale à compra de equipamentos de cozinha', () => {
+  const result=scoreOpportunity('Serviço de nutrição hospitalar e fornecimento de refeições',
+    [{termo:'nutrição hospitalar',peso:1,grupo_vocabulario_id:'cozinha'}],
+    [{id:'cozinha',nome:'Cozinha Hospitalar',grupo_vocabulario_id:'cozinha'}]);
+  assert.ok(result.score<30);
+});

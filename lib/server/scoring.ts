@@ -17,6 +17,26 @@ function searchText(value: string) {
   return normalizeTerm(value).replace(/[^a-z0-9]+/g, " ").trim();
 }
 
+function hasProductEvidence(text: string, group: string) {
+  switch (group) {
+    case "dispensarios":
+      return /dispensari|medlocker|supply point|dispensador|armario (automatic|eletronic|inteligente)|dispensacao (automat|unitaria)/.test(text);
+    case "insumos_unitarizadora":
+      return /unitariz|unidose|kitpac|blister|envelopador|emblistadeir|desblistadeir|dose print|total ?pack|cadet|uniflag|bt ?50|bt ?60/.test(text);
+    case "cozinha":
+      return /burlodge|carro termic|carrinho termic|modulo termic/.test(text) ||
+        (/hospital|dietet|nutri/.test(text) && /transporte|carro|carrinho|prato|louca|ceramica|porcelana|policarbonato|sopeira|saladeira|cloche|bule/.test(text));
+    case "enfermagem":
+      return /localizador de veias|projetor de veias|visualizador de veias|scanner de veias|transiluminador|venoscopio|fleboscopio|easy vein|easy cru|silent knight|toucan|(?:triturador|esmagador|amassador|pulverizador).*(?:comprimid|medicamento)/.test(text);
+    case "infusoes":
+      return /kapsam|parenteral|quimioterapia|bolsa.*infus|bolsa de eva|conector.*(?:transferencia|luer|clave|spike|frasco)|reconstituicao de medicamento|mistura.*nutri|gravimetric|preenchimento.*(?:bolsa|seringa)|equipo de transferencia/.test(text);
+    case "rss":
+      return /celitron|iss ac|iss 500|autoclave|(?:triturador|processador|redutor).*residu|sistema integrado de tratamento|esterilizacao por microondas|shredder/.test(text);
+    default:
+      return false;
+  }
+}
+
 export function scoreBySegment(text: string, terms: Term[], segments: Segment[]) {
   const haystack = ` ${searchText(text)} `;
   return segments.map((segment) => {
@@ -42,7 +62,7 @@ export function scoreBySegment(text: string, terms: Term[], segments: Segment[])
       const specificity = BROAD_TERMS.has(needle) ? 0.25 : words >= 3 ? 2.4 : words === 2 ? 1.8 : 1.2;
       return sum + specificity * Number(term.peso || 1);
     }, 0);
-    const specific = independent.some((term) => !BROAD_TERMS.has(searchText(term.termo)));
+    const specific = independent.some((term) => !BROAD_TERMS.has(searchText(term.termo))) && hasProductEvidence(searchText(text), segment.grupo_vocabulario_id);
     // This is a lexical triage index, independent of the number of synonyms.
     const index = Math.round(100 * (1 - Math.exp(-evidence / 3)));
     const score = specific ? Math.min(100, index) : Math.min(25, index);

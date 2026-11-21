@@ -129,7 +129,7 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
       const text = [item.objetoCompra, item.informacaoComplementar].filter(Boolean).join(" ");
       const scores = scoreBySegment(text, termRows ?? [], segmentRows);
       return { item, scores, row: toRow(item, scores, connector.id) };
-    }).filter(({ row }) => row.data_encerramento && Date.parse(row.data_encerramento) > now && row.chave_unica.length > 5);
+    }).filter(({ row }) => row.aderencia_percentual > 0 && row.data_encerramento && Date.parse(row.data_encerramento) > now && row.chave_unica.length > 5);
 
     const keys = normalizedItems.map(({ row }) => row.chave_unica);
     const priorStatuses = new Map<string, string>();
