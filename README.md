@@ -24,9 +24,11 @@ O painel é público, sem login. As chaves ficam só no servidor.
 |---|---|
 | Visão geral | Indicadores, gráfico por segmento e faixa de aderência, e a lista só das licitações com 80% ou mais |
 | Oportunidades | Lista geral dos editais coletados, da maior para a menor aderência, com filtros de texto, região, UF, segmento, status e prazo |
+| Triagem | Quadro com quatro colunas (Novas, Em análise, Aprovadas, Descartadas). Arraste o edital ou use "Mover para"; o descarte pede motivo |
 | Detalhe do edital | Dados do PNCP, triagem (nova, em análise, aprovada, descartada com motivo), arquivos publicados e o PDF original página por página, com marcações e busca de termos |
 | Mapa de termos | Cadastro, importação e ativação do vocabulário por segmento |
-| Conectores | Estado do PNCP, do banco e da IA, e coleta manual |
+| Conectores | Estado do PNCP, do banco e da IA, histórico de coletas e coleta manual |
+| Settings | Links de acesso para a TI (GitHub, Supabase, Vercel) e a Metodologia do Radar |
 
 ## Arquitetura
 
@@ -47,17 +49,20 @@ Modelo em [.env.example](.env.example).
 | `CRON_SECRET` | Sim, para a coleta automática | A Vercel envia `Authorization: Bearer <CRON_SECRET>` para `/api/scheduled/ingestion` |
 | `OPENAI_API_KEY` | Não | Só para "Ler anexos" e "Perguntar aos anexos com IA". A troca para a API do Claude está planejada |
 
-Na Vercel, cadastre as variáveis em **Settings → Environment Variables** para **Production** e **Preview**. Depois de alterar, faça um novo deploy.
+Na Vercel, cadastre as variáveis em **Settings → Environment Variables** para **Production** e **Preview**. Depois de alterar, faça um novo deploy (Deployments → Redeploy): a Vercel só aplica valores novos num deploy novo.
+
+`SUPABASE_SERVICE_ROLE_KEY` deve ser a chave **secret** do projeto (`sb_secret_…`) ou a `service_role` legada. A chave `anon`/`publishable` é recusada pelo banco com erro 401, e o painel mostra "Não foi possível carregar os dados".
 
 ## Banco de dados
 
 Aplique os arquivos em ordem no SQL Editor do Supabase (ou com `supabase db push`):
 
 1. `supabase/migrations/20261121000000_baseline.sql`: tabelas, funções de filtro e índices. Só em projeto novo.
-2. `supabase/migrations/20261121010000_motor_v2.sql`: vocabulário por tipo (âncora, contexto, exclusão), motivo de descarte e cópia de segurança do vocabulário anterior.
-3. `supabase/seed.sql`: segmentos e vocabulário revisado. Pode ser executado de novo sem duplicar termos.
+2. `supabase/migrations/20261121200901_motor_v2.sql`: vocabulário por tipo (âncora, contexto, exclusão), motivo de descarte e cópia de segurança do vocabulário anterior.
+3. `supabase/migrations/20261121200959_seed_vocabulario_revisado.sql`: marcador da carga do vocabulário revisado (já aplicada em produção).
+4. `supabase/seed.sql`: segmentos e vocabulário revisado. Pode ser executado de novo sem duplicar termos.
 
-Os três são idempotentes no que alteram. Faça backup antes de aplicar em um banco com dados reais.
+As versões dos arquivos são as mesmas registradas no histórico do banco de produção. Com a integração GitHub do Supabase ligada (Deploy to production), cada merge na `main` aplica apenas as migrações novas. Toda mudança de banco deve entrar como um arquivo novo em `supabase/migrations/`, nunca editando um arquivo já aplicado. Faça backup antes de aplicar em um banco com dados reais.
 
 ## Deploy na Vercel
 
