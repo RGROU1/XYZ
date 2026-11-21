@@ -1,54 +1,116 @@
 # Radar de Licitações SisnacMed
 
-Aplicação independente com Next.js, Supabase/PostgreSQL e Claude api. O painel abre diretamente e permite consultar e alterar os dados.
+Painel web que coleta licitações abertas no PNCP, pontua cada edital contra o vocabulário dos sete segmentos da SisnacMed e mostra o documento original com as palavras-chave marcadas.
 
-## Executar no Mac
+Stack: Next.js, Supabase/PostgreSQL, Vercel e API do Claude para a análise do edital (a troca do código atual em OpenAI para o Claude está pendente, ver Limitações).
 
-Instale Node.js 22 ou superior e pnpm 11.25.0. Na pasta do projeto, execute:
+O painel é público, sem login. As chaves ficam só no servidor.
 
-```sh
-pnpm install --frozen-lockfile
-cp .env.example .env.local
-```
+## Sumário
 
-Preencha SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY em .env.local. Preencha OPENAI_API_KEY para gerar embeddings e respostas sobre os editais. Depois execute:
+1. [O que o sistema faz](#o-que-o-sistema-faz)
+2. [Arquitetura](#arquitetura)
+3. [Variáveis de ambiente](#variáveis-de-ambiente)
+4. [Banco de dados](#banco-de-dados)
+5. [Deploy na Vercel](#deploy-na-vercel)
+6. [Rodar em desenvolvimento](#rodar-em-desenvolvimento)
+7. [Roteiro de teste](#roteiro-de-teste)
+8. [Como a aderência é calculada](#como-a-aderência-é-calculada)
+9. [Limitações conhecidas](#limitações-conhecidas)
 
-```sh
-pnpm dev
-```
+## O que o sistema faz
 
-Abra http://localhost:3000. O computador precisa estar ligado e o servidor em execução para usar essa instalação.
+| Tela | Função |
+|---|---|
+| Visão geral | Indicadores, gráfico por segmento e faixa de aderência, e a lista só das licitações com 80% ou mais |
+| Oportunidades | Lista geral dos editais coletados, da maior para a menor aderência, com filtros de texto, região, UF, segmento, status e prazo |
+| Detalhe do edital | Dados do PNCP, triagem (nova, em análise, aprovada, descartada com motivo), arquivos publicados e o PDF original página por página, com marcações e busca de termos |
+| Mapa de termos | Cadastro, importação e ativação do vocabulário por segmento |
+| Conectores | Estado do PNCP, do banco e da IA, e coleta manual |
+
+## Arquitetura
+
+- **Next.js 16** (App Router) com rotas de API no próprio projeto. Node.js 22 ou superior, pnpm 11.25.
+- **Supabase (PostgreSQL)** guarda licitações, segmentos, vocabulário, evidências e triagem. O acesso é feito só pelo servidor, com `service_role`.
+- **PNCP**: API pública de consulta. Detalhes e rotas verificadas em [docs/PNCP.md](docs/PNCP.md).
+- **Vercel**: hospedagem e coleta agendada (`vercel.json`, duas vezes por dia: 7h e 13h de Brasília).
+- **PDF.js** (`pdfjs-dist`) desenha o PDF original no navegador. O arquivo passa por um proxy do servidor (`/api/opportunities/[id]/files/[seq]`) que só aceita domínios do PNCP e limita o tamanho a 50 MB.
+
+## Variáveis de ambiente
+
+Modelo em [.env.example](.env.example).
+
+| Variável | Obrigatória | Uso |
+|---|---|---|
+| `SUPABASE_URL` | Sim | Endereço do projeto Supabase (`https://<ref>.supabase.co`) |
+| `SUPABASE_SERVICE_ROLE_KEY` | Sim | Chave de serviço. Só no servidor, nunca no navegador |
+| `CRON_SECRET` | Sim, para a coleta automática | A Vercel envia `Authorization: Bearer <CRON_SECRET>` para `/api/scheduled/ingestion` |
+| `OPENAI_API_KEY` | Não | Só para "Ler anexos" e "Perguntar aos anexos com IA". A troca para a API do Claude está planejada |
+
+Na Vercel, cadastre as variáveis em **Settings → Environment Variables** para **Production** e **Preview**. Depois de alterar, faça um novo deploy.
 
 ## Banco de dados
 
-Use seu projeto Supabase existente. Em uma instalação nova, aplique supabase/schema.sql pelo SQL Editor. O esquema e as tabelas permanecem compatíveis com a instalação anterior. O acesso do Radar é direto. Credenciais de serviço são utilizadas exclusivamente no servidor.
+Aplique os arquivos em ordem no SQL Editor do Supabase (ou com `supabase db push`):
 
-Na tela Conectores, verifique os serviços e acione Sincronizar agora para coletar oportunidades do PNCP. Nas oportunidades, processe os anexos para extrair texto, gerar embeddings e fazer perguntas.
+1. `supabase/migrations/20261121000000_baseline.sql`: tabelas, funções de filtro e índices. Só em projeto novo.
+2. `supabase/migrations/20261121010000_motor_v2.sql`: vocabulário por tipo (âncora, contexto, exclusão), motivo de descarte e cópia de segurança do vocabulário anterior.
+3. `supabase/seed.sql`: segmentos e vocabulário revisado. Pode ser executado de novo sem duplicar termos.
 
-## Compilar e hospedar
+Os três são idempotentes no que alteram. Faça backup antes de aplicar em um banco com dados reais.
+
+## Deploy na Vercel
+
+1. Importe o repositório na Vercel (framework Next.js, sem configuração extra).
+2. Cadastre as variáveis de ambiente.
+3. Aplique o banco.
+4. Faça o deploy e abra **Conectores** para conferir PNCP e banco.
+5. Na Visão geral, use **Sincronizar agora** para a primeira coleta. Depois disso, a coleta roda sozinha pelo Vercel Cron.
+
+Cada pull request gera um preview próprio na Vercel. O preview usa as variáveis do ambiente **Preview**.
+
+## Rodar em desenvolvimento
+
+```sh
+pnpm install --frozen-lockfile
+cp .env.example .env.local   # preencha os valores
+pnpm dev                     # http://localhost:3000
+```
+
+Verificações (as mesmas da CI em `.github/workflows/ci.yml`):
 
 ```sh
 pnpm typecheck
+pnpm test
 pnpm build
-pnpm start
 ```
 
-O Dockerfile permite executar a aplicação em qualquer hospedagem de containers compatível com Node.js. Configure as mesmas variáveis de ambiente no servidor. Acesso ao painel e operações são públicos para quem alcançar essa hospedagem.
+Também há um `Dockerfile` para hospedagem em container. Ele usa as mesmas variáveis.
 
-## Sincronização automática opcional
+## Roteiro de teste
 
-Configure CRON_SECRET no servidor e uma rotina em um agendador de sua escolha. A rotina envia POST para /api/scheduled/ingestion com os cabeçalhos Authorization (Bearer seguido do segredo) e X-Schedule-Id (identificador de 8 a 128 letras, números, hífens ou sublinhados).
+1. **Coleta**: em Conectores ou na Visão geral, clique em Sincronizar agora. O total coletado e a data da última coleta devem mudar.
+2. **Visão geral**: confira que a lista da direita só mostra editais com 80% ou mais. Clique numa faixa menor do gráfico: deve abrir Oportunidades já filtrada pelo segmento.
+3. **Oportunidades**: filtre por segmento, UF e prazo. Abra um edital.
+4. **Documento**: o PDF publicado no PNCP deve aparecer página por página, com as palavras-chave marcadas. Arquivos que não são PDF (ZIP, DOCX) mostram aviso e botão Baixar.
+5. **Busca de termos**: digite um termo, como "prazo de entrega" ou "garantia". O Radar conta as ocorrências no documento aberto, marca cada uma em amarelo e lista as páginas. Clique num resultado para ir ao trecho.
+6. **Triagem**: mude o status do edital e recarregue a página. O status deve permanecer. No descarte, escolha o motivo.
+7. **Acurácia**: para um edital aprovado ou descartado, compare a aderência com a leitura do documento. Termos que geram falso positivo entram como "exclusão" no Mapa de termos.
 
-Registre o mesmo identificador na tela Conectores. Essa tela registra e pausa a associação. A frequência de execução é configurada no agendador. A sincronização manual funciona independentemente do agendamento.
+## Como a aderência é calculada
 
-## Backup
+Cada segmento tem três tipos de termo:
 
-O código e o esquema SQL estão neste pacote. Dados reais e arquivos do Supabase Storage exigem backup separado. Preencha os segredos no servidor de destino.
+- **Âncora**: prova que o edital pede o produto.
+- **Contexto**: reforça, mas vale metade de uma âncora. Sem nenhuma âncora, a aderência do segmento fica limitada a 25%.
+- **Exclusão**: zera o segmento (por exemplo, serviços que não são da SisnacMed).
 
-## Configuração assistida no Mac
+A aderência é um índice de 0 a 100 calculado sobre o objeto da compra e a informação complementar publicados no PNCP: `100 × (1 − e^(−E/3))`, em que E soma a especificidade dos termos encontrados. Não é probabilidade de vitória nem comprovação técnica. A regra está em `lib/server/scoring.ts`, com testes em `tests/scoring.test.cjs`.
 
-Abra Abrir-Radar.command e acesse http://127.0.0.1:3014. Se o banco ainda estiver sem conexão, o Radar abre a tela de configuração. Preencha a URL do Supabase e a chave secreta do servidor ou service_role. A conexão é testada antes de salvar as variáveis em .env.local. A chave OpenAI pode ser adicionada nessa mesma tela.
+A coleta busca editais com proposta aberta e encerramento nos próximos 15 dias, continuando de onde parou a cada rodada.
 
-## Coleta e classificação
+## Limitações conhecidas
 
-A coleta consulta propostas abertas com encerramento até 90 dias à frente e prioriza as publicações mais recentes. Cada execução coleta até dez páginas e guarda o ponto de continuação no conector. A pré-classificação é um índice lexical baseado nos termos encontrados, sem interpretação de probabilidade ou comprovação de compatibilidade técnica. Termos genéricos isolados recebem pontuação limitada. O tamanho do vocabulário não reduz o score dos termos já encontrados.
+- A busca de termos procura no texto do PDF. PDFs escaneados (imagem, sem camada de texto) não têm texto para buscar. Nesses casos, use o download.
+- "Ler anexos" e "Perguntar aos anexos com IA" ainda usam OpenAI e exigem `OPENAI_API_KEY`. A migração para a API do Claude está pendente.
+- O painel é público: qualquer pessoa com o endereço consegue ver e mudar a triagem.

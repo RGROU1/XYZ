@@ -8,7 +8,7 @@ import { normalizeTerm, scoreOpportunity } from "@/lib/server/scoring";
 const MAX_DOCUMENTS = 10;
 const MAX_BYTES = 20 * 1024 * 1024;
 
-function allowedPncpUrl(value: unknown) {
+export function allowedPncpUrl(value: unknown) {
   if (typeof value !== "string" || !value.trim()) return null;
   try {
     const url = new URL(value);
@@ -63,7 +63,7 @@ async function extractDocx(buffer: Buffer) {
   return { pages: text ? [{ page: null, text }] : [], pageCount: 0 };
 }
 
-async function fetchPncpFile(url: URL) {
+export async function fetchPncpFile(url: URL) {
   let nextUrl = url;
   for (let redirects = 0; redirects <= 5; redirects += 1) {
     if (!allowedPncpUrl(nextUrl.toString())) throw new Error("O PNCP redirecionou o anexo para um domínio não autorizado.");
@@ -114,7 +114,7 @@ export async function processOpportunityDocuments(licitacaoId: string) {
   const attachments: Array<Record<string, any>> = Array.isArray(body) ? body : Array.isArray(body.data) ? body.data : [];
   if (!attachments.length) return { found: 0, processed: 0, skipped: 0, pages: 0 };
 
-  const { data: terms, error: termsError } = await db.from("mapa_termos").select("termo,peso,grupo_vocabulario_id,ativo").eq("ativo", true);
+  const { data: terms, error: termsError } = await db.from("mapa_termos").select("termo,peso,grupo_vocabulario_id,ativo,tipo").eq("ativo", true);
   const { data: segments, error: segmentsError } = await db.from("segmentos").select("id,nome,grupo_vocabulario_id");
   if (termsError || segmentsError || !segments) throw new Error("Não foi possível carregar o vocabulário para destacar evidências.");
   const { data: bucket } = await db.storage.getBucket("licitacoes");

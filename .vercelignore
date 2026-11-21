@@ -6,6 +6,5 @@ node_modules/
 !.env.example
 *.log
 *.tsbuildinfo
-Abrir-Radar.command
 tests/
 AGENTS.md

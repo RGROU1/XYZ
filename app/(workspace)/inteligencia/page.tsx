@@ -1,42 +1,110 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
-import { Check, Download, Edit2, Pause, Play, Plus, Trash2, Upload, X } from "lucide-react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Pause, Play, Plus, Search, Target, Upload, X } from "lucide-react";
 import { ApiError } from "@/components/multi-select";
+import { SEGMENTS } from "@/lib/shared/constants";
 
-type Term = { id: string; grupo_vocabulario_id: string; termo: string; ativo: boolean; peso: number; origem: string; created_at: string };
-type Limits = Record<string, { used: number; maximum: number }>;
-type TermResponse = { terms: Term[]; limits: Limits };
-const groups = [
-  { id: "insumos_unitarizadora", label: "Insumos / Unitarizadora" },
-  { id: "dispensarios", label: "Dispensários" }, { id: "enfermagem", label: "Enfermagem" }, { id: "cozinha", label: "Cozinha" }, { id: "infusoes", label: "Infusões" }, { id: "rss", label: "RSS" },
+type Kind = "ancora" | "contexto" | "exclusao";
+type Term = { id: string; grupo_vocabulario_id: string; termo: string; ativo: boolean; peso: number; origem: string; tipo: Kind; created_at: string };
+type TermResponse = { terms: Term[]; limits: Record<string, { used: number; maximum: number }> };
+
+/** Tipos do termo, com o nome usado na tela. */
+const KINDS: Array<{ id: Kind; label: string; hint: string }> = [
+  { id: "ancora", label: "Encontrar", hint: "Prova que o edital pede o produto" },
+  { id: "contexto", label: "Reforçar", hint: "Soma pontos só junto com um termo Encontrar" },
+  { id: "exclusao", label: "Excluir", hint: "Zera a aderência do segmento quando aparece" },
 ];
 
-export default function IntelligencePage() {
-  const [group, setGroup] = useState(groups[0].id); const [data, setData] = useState<TermResponse | null>(null); const [loading, setLoading] = useState(true); const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [term, setTerm] = useState(""); const [weight, setWeight] = useState("1"); const [file, setFile] = useState<File | null>(null); const [importErrors, setImportErrors] = useState<Array<{ row: number; reason: string }>>([]); const [selected, setSelected] = useState<string[]>([]); const [edit, setEdit] = useState<Term | null>(null); const [editText, setEditText] = useState(""); const [editWeight, setEditWeight] = useState("1"); const [busy, setBusy] = useState(false); const [revision, setRevision] = useState(0);
-  const load = useCallback(async () => { setLoading(true); setError(""); try { const response = await fetch(`/api/terms?group=${encodeURIComponent(group)}`, { cache: "no-store" }); const body = await response.json(); if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`); setData(body as TermResponse); setSelected([]); } catch (cause) { setData(null); setError(cause instanceof Error ? cause.message : "Falha ao carregar o vocabulário."); } finally { setLoading(false); } }, [group]);
-  useEffect(() => { void load(); }, [load, revision]);
-  const refresh = () => setRevision((value) => value + 1);
-  const call = async (url: string, init: RequestInit) => { const response = await fetch(url, init); const body = await response.json(); if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`); return body as Record<string, unknown>; };
-  async function createTerm(event: FormEvent<HTMLFormElement>) { event.preventDefault(); setBusy(true); setNotice(""); try { await call("/api/terms", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ group, term, weight: Number(weight) }) }); setTerm(""); setWeight("1"); setNotice("Termo criado."); refresh(); } catch (cause) { setNotice(cause instanceof Error ? cause.message : "Não foi possível criar o termo."); } finally { setBusy(false); } }
-  async function saveEdit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); if (!edit) return; setBusy(true); setNotice(""); try { await call(`/api/terms/${encodeURIComponent(edit.id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ termo: editText, peso: Number(editWeight) }) }); setEdit(null); setNotice("Alterações salvas."); refresh(); } catch (cause) { setNotice(cause instanceof Error ? cause.message : "Não foi possível editar o termo."); } finally { setBusy(false); } }
-  async function mutate(termItem: Term, action: "toggle" | "delete") { if (action === "delete" && !window.confirm(`Excluir o termo “${termItem.termo}”?`)) return; setBusy(true); setNotice(""); try { if (action === "delete") await call(`/api/terms/${encodeURIComponent(termItem.id)}`, { method: "DELETE" }); else await call(`/api/terms/${encodeURIComponent(termItem.id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ativo: !termItem.ativo }) }); setNotice(action === "delete" ? "Termo excluído." : `Termo ${termItem.ativo ? "pausado" : "retomado"}.`); refresh(); } catch (cause) { setNotice(cause instanceof Error ? cause.message : "A operação não foi concluída."); } finally { setBusy(false); } }
-  async function bulk(action: "enable" | "disable" | "delete") { if (!selected.length) return; if (action === "delete" && !window.confirm(`Excluir ${selected.length} termos selecionados?`)) return; setBusy(true); setNotice(""); try { const result = await call("/api/terms/bulk", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: selected, action }) }); setNotice(`Operação concluída: ${String(result.affected ?? selected.length)} termos afetados.`); refresh(); } catch (cause) { setNotice(cause instanceof Error ? cause.message : "Falha na operação em lote."); } finally { setBusy(false); } }
-  async function importTerms(event: FormEvent<HTMLFormElement>) { event.preventDefault(); const formElement = event.currentTarget; if (!file) { setNotice("Selecione um arquivo CSV, XLSX, TXT ou PDF."); return; } setBusy(true); setNotice(""); setImportErrors([]); try { const form = new FormData(); form.set("group", group); form.set("file", file); const response = await fetch("/api/terms/import", { method: "POST", body: form }); const body = await response.json(); const errors = Array.isArray(body.errors) ? body.errors.filter((item: unknown): item is { row: number; reason: string } => typeof item === "object" && item !== null && "row" in item && "reason" in item) : []; setImportErrors(errors); if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`); setNotice(`Importação concluída: ${String(body.imported ?? 0)} importados; ${String(body.invalid ?? 0)} inválidos.`); setFile(null); formElement.reset(); refresh(); } catch (cause) { setNotice(cause instanceof Error ? cause.message : "Não foi possível importar o arquivo."); } finally { setBusy(false); } }
-  const limit = data?.limits[group];
+export default function TermsMapPage() {
+  const [group, setGroup] = useState<string>(SEGMENTS[0].id);
+  const [data, setData] = useState<TermResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [term, setTerm] = useState("");
+  const [kind, setKind] = useState<Kind>("ancora");
+  const [filter, setFilter] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
-  return <div className="page-content"><div className="page-head"><div><div className="eyebrow">Inteligência de aderência</div><h1>Mapa de termos</h1><p>Vocabulário ativo que orienta a classificação das oportunidades.</p></div></div>
-    <section className="card filterbar"><label htmlFor="terms-group" className="eyebrow">Grupo</label><select id="terms-group" className="select" value={group} onChange={(event) => setGroup(event.target.value)}>{groups.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select><div className="term-count">Compartilhamento: Insumos e Unitarizadora utilizam o mesmo grupo. Limite: 150 termos por grupo.</div></section>
-    {error ? <ApiError message={error} onRetry={refresh}/> : <>
-      <div className="terms-grid"><section className="card terms-card"><div className="terms-card-head"><div><h2 className="card-title">Adicionar termo</h2><p>O termo será vinculado ao grupo selecionado.</p></div><Plus size={17} color="var(--teal)"/></div><form className="form-stack" onSubmit={(event) => void createTerm(event)}><label>Termo<input className="input" maxLength={200} required value={term} onChange={(event) => setTerm(event.target.value)} placeholder="Ex.: cateter periférico"/></label><label>Peso (0,01 a 9,99)<input className="input" type="number" min="0.01" max="9.99" step="0.01" required value={weight} onChange={(event) => setWeight(event.target.value)}/></label><button className="button button-primary" disabled={busy || Boolean(limit && limit.used >= limit.maximum)}><Plus size={13}/> Criar termo</button></form></section>
-      <section className="card terms-card"><div className="terms-card-head"><div><h2 className="card-title">Importar arquivo</h2><p>CSV, XLSX, TXT ou PDF · até 8 MiB · valores na primeira coluna.</p></div><Upload size={17} color="var(--teal)"/></div><form className="form-stack" onSubmit={(event) => void importTerms(event)}><label>Arquivo<input className="input" type="file" accept=".csv,.xlsx,.xls,.txt,.pdf" onChange={(event) => setFile(event.target.files?.[0] ?? null)}/></label><button className="button" disabled={busy || !file}><Download size={13}/> Importar no grupo atual</button></form></section></div>
-      {notice && <div className={/conclu|criado|salvas|excluído|pausado|retomado|afetados/i.test(notice) ? "success-banner" : "error-banner"} role="status">{notice}</div>}
-      {importErrors.length > 0 && <div className="callout" role="status"><strong>Detalhes retornados pela importação</strong><ul>{importErrors.slice(0, 50).map((item, index) => <li key={`${item.row}-${index}`}>Linha {item.row}: {item.reason}</li>)}</ul></div>}
-      <section className="card" style={{ marginTop: 15 }}><header className="card-head"><div><h2 className="card-title">Termos cadastrados</h2><div className="card-note">{limit ? `${limit.used} de ${limit.maximum} usados` : data?.terms.length ?? 0} · origens e estados conforme API</div></div><span className="status-pill">{loading ? "Carregando…" : `${data?.terms.length ?? 0} termos`}</span></header>
-        {selected.length > 0 && <div className="filterbar" style={{ margin: 0, borderRadius: 0, border: 0, borderBottom: "1px solid var(--line)" }}><span className="meta-item">{selected.length} selecionados</span><div className="term-toolbar"><button className="button button-small" disabled={busy} onClick={() => void bulk("enable")}><Play size={12}/> Ativar</button><button className="button button-small" disabled={busy} onClick={() => void bulk("disable")}><Pause size={12}/> Pausar</button><button className="button button-small button-danger" disabled={busy} onClick={() => void bulk("delete")}><Trash2 size={12}/> Excluir</button></div></div>}
-        {data?.terms.length ? <div className="table-wrap"><table className="table"><thead><tr><th><input type="checkbox" aria-label="Selecionar todos" checked={data.terms.length > 0 && selected.length === data.terms.length} onChange={(event) => setSelected(event.target.checked ? data.terms.map((item) => item.id) : [])}/></th><th>Termo</th><th>Peso</th><th>Origem</th><th>Estado</th><th>Ações</th></tr></thead><tbody>{data.terms.map((item) => <tr key={item.id}><td><input type="checkbox" aria-label={`Selecionar ${item.termo}`} checked={selected.includes(item.id)} onChange={(event) => setSelected((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))}/></td><td><span className={item.ativo ? "" : "term-tag paused"}>{item.termo}</span></td><td>{Number(item.peso).toLocaleString("pt-BR")}</td><td>{item.origem}</td><td><span className={`status-pill ${item.ativo ? "aprovada" : "descartada"}`}>{item.ativo ? "Ativo" : "Pausado"}</span></td><td><div className="term-toolbar"><button className="plain-icon" title={`Editar ${item.termo}`} aria-label={`Editar ${item.termo}`} onClick={() => { setEdit(item); setEditText(item.termo); setEditWeight(String(item.peso)); }}><Edit2 size={14}/></button><button className="plain-icon" title={item.ativo ? "Pausar" : "Retomar"} aria-label={item.ativo ? `Pausar ${item.termo}` : `Retomar ${item.termo}`} disabled={busy} onClick={() => void mutate(item, "toggle")}>{item.ativo ? <Pause size={14}/> : <Play size={14}/>}</button><button className="plain-icon" title="Excluir" aria-label={`Excluir ${item.termo}`} disabled={busy} onClick={() => void mutate(item, "delete")}><Trash2 size={14}/></button></div></td></tr>)}</tbody></table></div> : <div className="empty-state"><strong>{loading ? "Carregando termos…" : "Nenhum termo retornado"}</strong><p>{loading ? "" : "Este grupo não possui termos na resposta atual. Adicione um termo ou importe uma lista."}</p></div>}
-      </section>
-    </>}
-    {edit && <div role="dialog" aria-modal="true" aria-labelledby="edit-title" className="setup-page" style={{ position: "fixed", inset: 0, zIndex: 50, minHeight: 0 }}><section className="setup-card"><div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><h2 id="edit-title" style={{ margin: 0 }}>Editar termo</h2><button className="plain-icon" aria-label="Fechar" onClick={() => setEdit(null)}><X size={17}/></button></div><form className="form-stack" onSubmit={(event) => void saveEdit(event)}><label>Termo<input className="input" maxLength={200} required value={editText} onChange={(event) => setEditText(event.target.value)}/></label><label>Peso<input className="input" type="number" min="0.01" max="9.99" step="0.01" required value={editWeight} onChange={(event) => setEditWeight(event.target.value)}/></label><div className="head-actions"><button className="button" type="button" onClick={() => setEdit(null)}>Cancelar</button><button className="button button-primary" disabled={busy}><Check size={13}/> Salvar</button></div></form></section></div>}
+  useEffect(() => { const initial = new URLSearchParams(window.location.search).get("group"); if (initial && SEGMENTS.some((item) => item.id === initial)) setGroup(initial); }, []);
+  const load = useCallback(async () => {
+    setLoading(true); setError("");
+    try {
+      const response = await fetch(`/api/terms?group=${encodeURIComponent(group)}`, { cache: "no-store" });
+      const body = await response.json();
+      if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`);
+      setData(body as TermResponse);
+    } catch (cause) { setData(null); setError(cause instanceof Error ? cause.message : "Falha ao carregar o vocabulário."); }
+    finally { setLoading(false); }
+  }, [group]);
+  useEffect(() => { void load(); }, [load]);
+
+  const call = async (url: string, init: RequestInit) => { const response = await fetch(url, init); const body = await response.json().catch(() => ({})); if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`); return body as Record<string, unknown>; };
+  const segment = SEGMENTS.find((item) => item.id === group) ?? SEGMENTS[0];
+  const limit = data?.limits[group];
+  const visible = useMemo(() => { const needle = filter.trim().toLocaleLowerCase("pt-BR"); return (data?.terms ?? []).filter((item) => !needle || item.termo.toLocaleLowerCase("pt-BR").includes(needle)); }, [data, filter]);
+
+  async function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); const value = term.trim(); if (!value) return;
+    setBusy("add"); setNotice(null);
+    try { await call("/api/terms", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ group, term: value, tipo: kind, weight: 1 }) }); setTerm(""); await load(); }
+    catch (cause) { setNotice({ ok: false, text: cause instanceof Error ? cause.message : "Não foi possível adicionar o termo." }); }
+    finally { setBusy(null); }
+  }
+  async function toggle(item: Term) {
+    setBusy(item.id); setNotice(null);
+    try { await call(`/api/terms/${encodeURIComponent(item.id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ativo: !item.ativo }) }); setData((current) => current && { ...current, terms: current.terms.map((entry) => entry.id === item.id ? { ...entry, ativo: !item.ativo } : entry) }); }
+    catch (cause) { setNotice({ ok: false, text: cause instanceof Error ? cause.message : "Não foi possível alterar o termo." }); }
+    finally { setBusy(null); }
+  }
+  async function remove(item: Term) {
+    if (!window.confirm(`Excluir o termo “${item.termo}”?`)) return;
+    setBusy(item.id); setNotice(null);
+    try { await call(`/api/terms/${encodeURIComponent(item.id)}`, { method: "DELETE" }); setData((current) => current && { ...current, terms: current.terms.filter((entry) => entry.id !== item.id) }); }
+    catch (cause) { setNotice({ ok: false, text: cause instanceof Error ? cause.message : "Não foi possível excluir o termo." }); }
+    finally { setBusy(null); }
+  }
+  async function importFile(file: File) {
+    setBusy("import"); setNotice(null);
+    try {
+      const form = new FormData(); form.set("group", group); form.set("file", file);
+      const body = await call("/api/terms/import", { method: "POST", body: form });
+      setNotice({ ok: true, text: `Importação concluída: ${String(body.imported ?? 0)} termos importados, ${String(body.invalid ?? 0)} ignorados.` });
+      await load();
+    } catch (cause) { setNotice({ ok: false, text: cause instanceof Error ? cause.message : "Não foi possível importar o arquivo." }); }
+    finally { setBusy(null); if (fileInput.current) fileInput.current.value = ""; }
+  }
+
+  return <div className="page-content terms-page">
+    <nav className="terms-tabs" aria-label="Categorias">{SEGMENTS.map((item) => <button type="button" key={item.id} aria-pressed={item.id === group} style={{ "--segment-color": item.color } as React.CSSProperties} onClick={() => { setGroup(item.id); setFilter(""); setNotice(null); }}><i/>{item.name}</button>)}</nav>
+    <section className="terms-panel" style={{ "--segment-color": segment.color } as React.CSSProperties}>
+      <header className="terms-head">
+        <div><div className="eyebrow">Mapa de termos</div><h1>{segment.name}</h1><p>Termos amplos ampliam a descoberta e podem gerar mais resultados sem interesse.</p></div>
+        <span className="terms-icon" aria-hidden="true"><Target size={22} strokeWidth={1.6}/></span>
+      </header>
+      <form className="terms-add" onSubmit={(event) => void add(event)}>
+        <input className="input" maxLength={200} aria-label="Novo termo ou expressão" placeholder="Digite um novo termo ou expressão…" value={term} onChange={(event) => setTerm(event.target.value)}/>
+        <select className="select" aria-label="O que o termo faz" value={kind} onChange={(event) => setKind(event.target.value as Kind)} title={KINDS.find((item) => item.id === kind)?.hint}>{KINDS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
+        <button className="button terms-add-btn" type="submit" disabled={busy === "add" || !term.trim() || Boolean(limit && limit.used >= limit.maximum)}><Plus size={16}/> Adicionar</button>
+      </form>
+      <div className="terms-tools">
+        <label className="terms-filter"><Search size={15}/><input aria-label="Filtrar termos desta categoria" placeholder="Filtrar termos desta categoria" value={filter} onChange={(event) => setFilter(event.target.value)}/></label>
+        <span className="terms-meta">{loading ? "Carregando…" : `${visible.length}${filter ? ` de ${data?.terms.length ?? 0}` : ""} termos${limit ? ` · limite ${limit.maximum}` : ""}`}</span>
+        <button type="button" className="terms-import" onClick={() => fileInput.current?.click()} disabled={busy === "import"} title="CSV, XLSX, TXT ou PDF, um termo por linha na primeira coluna"><Upload size={13}/> {busy === "import" ? "Importando…" : "Importar lista"}</button>
+        <input ref={fileInput} type="file" hidden accept=".csv,.xlsx,.xls,.txt,.pdf" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importFile(file); }}/>
+      </div>
+      {notice && <div className={notice.ok ? "success-banner" : "error-banner"} role="status">{notice.text}</div>}
+      {error ? <ApiError message={error} onRetry={() => void load()}/> : <div className="terms-chips" aria-busy={loading}>
+        {visible.map((item) => <span key={item.id} className={`tchip ${item.tipo} ${item.ativo ? "" : "paused"}`} title={`${KINDS.find((entry) => entry.id === item.tipo)?.label}${item.ativo ? "" : " · pausado"}`}>
+          <span className="tchip-text">{item.termo}</span>
+          <button type="button" aria-label={item.ativo ? `Pausar ${item.termo}` : `Retomar ${item.termo}`} title={item.ativo ? "Pausar" : "Retomar"} disabled={busy === item.id} onClick={() => void toggle(item)}>{item.ativo ? <Pause size={11} strokeWidth={2.2}/> : <Play size={11} strokeWidth={2.2}/>}</button>
+          <button type="button" aria-label={`Excluir ${item.termo}`} title="Excluir" disabled={busy === item.id} onClick={() => void remove(item)}><X size={13} strokeWidth={2}/></button>
+        </span>)}
+        {!loading && !visible.length && <p className="terms-empty">{filter ? "Nenhum termo com esse filtro." : "Nenhum termo nesta categoria. Adicione o primeiro acima."}</p>}
+      </div>}
+      <footer className="terms-legend">{KINDS.map((item) => <span key={item.id} className={`tchip-mini ${item.id}`}><i/>{item.label}: {item.hint.toLowerCase()}</span>)}<span className="tchip-mini paused"><i/>Pausado: não entra no cálculo</span></footer>
+    </section>
   </div>;
 }
