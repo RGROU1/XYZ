@@ -821,6 +821,14 @@ a{color:inherit}
 .ask-ai{padding:0 18px 14px}.ask-ai summary{cursor:pointer;font-size:13px;font-weight:700;padding:6px 0}
 
 .nt-hact{display:flex;align-items:center;gap:10px;align-self:start}
+.dx-note{margin-bottom:12px}
+.dx-page{background:var(--panel);color:var(--fg);max-width:860px;margin:0 auto;padding:40px 48px;border-radius:6px;box-shadow:0 2px 10px rgba(0,0,0,.12);font-size:calc(14px * var(--z,1));line-height:1.55;overflow-wrap:anywhere}
+.dx-page table{border-collapse:collapse;width:100%;margin:10px 0}.dx-page td,.dx-page th{border:1px solid var(--line);padding:4px 6px;vertical-align:top}
+.dx-page img{max-width:100%;height:auto}.dx-page p{margin:0 0 8px}
+.dx-page mark{background:rgba(179,65,58,.14);color:inherit;outline:1.5px solid var(--red);border-radius:2px}
+.dx-page mark.dx-search{background:rgba(224,168,74,.35);outline-color:var(--warn)}
+.dx-page .dx-flash{background:rgba(179,65,58,.12);transition:background .3s}
+@media (max-width:760px){.dx-page{padding:20px 16px}}
 .nt-live{margin:0;font-size:12px;color:var(--muted)}
 
 /* Calendário por estado (Home): estado × dia, laranja, seleção com contorno laranja */
