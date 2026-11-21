@@ -44,7 +44,7 @@ export async function GET() {
     const ufCounts: Record<string, number> = {};
     const daily: Record<string, number> = {};
     for (let offset = 0; offset < 20000; offset += 1000) {
-      const { data, error } = await db.from("licitacoes").select("uf,data_encerramento").range(offset, offset + 999);
+      const { data, error } = await db.from("licitacoes").select("uf,data_encerramento").order("id").range(offset, offset + 999);
       if (error) break;
       (data ?? []).forEach((row: { uf: string | null; data_encerramento: string | null }) => {
         if (row.uf) ufCounts[row.uf] = (ufCounts[row.uf] ?? 0) + 1;

@@ -2,7 +2,7 @@
 
 ## Dashboard executivo e segmentação
 - [ ] Exibir indicadores e visualizações diárias a partir dos registros persistidos; oferecer filtro geográfico por Brasil, região e UFs e multi-seleção dos segmentos.
-- [ ] Usar os sete segmentos: Insumos; Unitarizadora (Farmácia e Logística Hospitalar — Fabricação Própria); Dispensários (Farmácia e Logística Hospitalar); Enfermagem (Easy Vein e Easy Crusher); Cozinha Hospitalar (Nutrição e Dietética — Burlodge); Infusões (Kapsam); RSS Ambiental (Tratamento de Resíduos de Serviço de Saúde — Celitron). Insumos e Unitarizadora compartilham o grupo de vocabulário `insumos_unitarizadora`.
+- [ ] Usar os sete segmentos: Insumos; Unitarizadora (Farmácia e Logística Hospitalar — Fabricação Própria); Dispensários (Farmácia e Logística Hospitalar); Enfermagem (Easy Vein e Easy Crusher); Cozinha Hospitalar (Nutrição e Dietética — Burlodge); Infusões (Kapsam); RSS Ambiental (Tratamento de Resíduos de Serviço de Saúde — Celitron). Cada segmento tem vocabulário próprio (desde 21/11/2026).
 
 ## Radar e pipeline de ingestão
 - [ ] Ingerir editais do PNCP por adaptador de fonte, normalizar metadados e deduplicar pela chave normalizada do processo; preservar o desacoplamento para novos adaptadores.

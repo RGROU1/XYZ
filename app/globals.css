@@ -120,7 +120,7 @@ h2{font-family:var(--f-head);font-weight:700;font-size:15px;margin:0}
 .term{border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:12.5px;background:var(--wash)}
 .usage{padding:0 18px 14px;font-size:12px;color:var(--muted)}
 .conn{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
-.conn .card{padding:16px 18px;display:grid;gap:8px}
+.conn .card{padding:16px 18px;display:grid;gap:8px;align-content:start}.conn .pill{justify-self:start}
 .conn p{margin:0;font-size:13.5px;color:var(--muted)}
 .empty{padding:28px 18px;text-align:center;color:var(--muted)}
 .pboard{display:flex;gap:14px;overflow-x:auto;padding:2px 2px 12px;scroll-snap-type:x proximity;align-items:flex-start}
