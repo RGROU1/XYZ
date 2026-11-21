@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { syncPncp } from "@/lib/server/ingestion";
+import { rescoreAll } from "@/lib/server/rescore";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,8 +23,11 @@ export async function GET(request: NextRequest) {
   if (!process.env.CRON_SECRET) return NextResponse.json({ error: "Configure CRON_SECRET para habilitar a coleta automática." }, { status: 503 });
   if (!authorized(request)) return NextResponse.json({ error: "Credencial de agendamento inválida." }, { status: 401 });
   try {
+    const started = Date.now();
     const result = await syncPncp("agendada");
-    return NextResponse.json({ ok: true, ...result });
+    // Mantém toda a base pontuada com o vocabulário atual, se ainda houver tempo na execução.
+    const rescore = Date.now() - started < 200000 ? await rescoreAll().catch(() => null) : null;
+    return NextResponse.json({ ok: true, ...result, rescored: rescore?.updated ?? null });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Falha na sincronização agendada.";
     return NextResponse.json({ error: message }, { status: 502 });

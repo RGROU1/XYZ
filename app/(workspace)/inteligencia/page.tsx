@@ -53,6 +53,12 @@ export default function TermsMapPage() {
     catch (cause) { setNotice({ ok: false, text: cause instanceof Error ? cause.message : "Não foi possível adicionar o termo." }); }
     finally { setBusy(null); }
   }
+  async function rescore() {
+    setBusy("rescore"); setNotice(null);
+    try { const r = await call("/api/terms/rescore", { method: "POST" }); setNotice({ ok: true, text: `Aderência recalculada com ${r.terms} termos ativos: ${r.updated} de ${r.total} editais mudaram; ${r.withScore} têm alguma aderência.` }); }
+    catch (cause) { setNotice({ ok: false, text: cause instanceof Error ? cause.message : "Não foi possível recalcular a aderência." }); }
+    finally { setBusy(null); }
+  }
   async function toggle(item: Term) {
     setBusy(item.id); setNotice(null);
     try { await call(`/api/terms/${encodeURIComponent(item.id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ativo: !item.ativo }) }); setData((current) => current && { ...current, terms: current.terms.map((entry) => entry.id === item.id ? { ...entry, ativo: !item.ativo } : entry) }); }
@@ -82,7 +88,7 @@ export default function TermsMapPage() {
     <section className="nt-panel" style={{ "--cc": `var(--c-${segment.id})` } as React.CSSProperties}>
       <header className="nt-head">
         <div><div className="eyebrow">Mapa de termos</div><h1>{segment.name}</h1><p>Termos amplos ampliam a descoberta e podem gerar mais resultados sem interesse.</p></div>
-        <span className="nt-icon" aria-hidden="true"><Target size={22} strokeWidth={1.6}/></span>
+        <div className="nt-hact"><button type="button" className="btn small" disabled={busy === "rescore"} onClick={() => void rescore()} title="Aplica o vocabulário atual a todos os editais já coletados">{busy === "rescore" ? "Recalculando…" : "Recalcular aderência"}</button><span className="nt-icon" aria-hidden="true"><Target size={22} strokeWidth={1.6}/></span></div>
       </header>
       <form className="nt-add" onSubmit={(event) => void add(event)}>
         <input className="input" maxLength={200} aria-label="Novo termo ou expressão" placeholder="Digite um novo termo ou expressão…" value={term} onChange={(event) => setTerm(event.target.value)}/>
