@@ -5,10 +5,15 @@ import { Download, Minus, Plus } from "lucide-react";
 
 type Line = { page: number; str: string; norm: string; x: number; y: number; w: number; h: number };
 type Box = { x: number; y: number; w: number; h: number };
-type Mark = Box & { page: number; kind: "term" | "evidence" | "flash"; label?: string; key: string };
+type Mark = Box & { page: number; kind: "term" | "evidence" | "flash" | "search"; label?: string; key: string };
 type PageInfo = { n: number; ratio: number };
 
-export type PdfViewerHandle = { jumpTo: (target: { page?: number | null; text?: string | null }) => void };
+export type SearchHit = { page: number; snippet: string; text: string };
+export type PdfViewerHandle = {
+  jumpTo: (target: { page?: number | null; text?: string | null }) => void;
+  /** Procura o termo no texto do PDF aberto. Retorna null enquanto o documento não está pronto. */
+  search: (term: string) => SearchHit[] | null;
+};
 type Props = { src: string; downloadHref: string; title: string; terms: string[]; evidence: string[] };
 
 const normalize = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[-–]/g, " ");
@@ -144,7 +149,27 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
         window.setTimeout(() => setMarks((current) => current.filter((mark) => mark.key !== key)), 2200);
       }
     },
-  }), [linesFor]);
+    search(term) {
+      const needle = normalize(term).replace(/\s+/g, " ").trim();
+      if (state !== "ready") return null;
+      setMarks((current) => current.filter((mark) => mark.kind !== "search"));
+      if (needle.length < 2) return [];
+      const hits: SearchHit[] = []; const found: Mark[] = [];
+      lines.forEach((line, index) => {
+        const norm = line.norm.replace(/\s+/g, " ");
+        let at = norm.indexOf(needle);
+        while (at >= 0 && hits.length < 200) {
+          const size = norm.length || 1;
+          found.push({ kind: "search", label: term, page: line.page, key: `s${index}-${at}`, x: line.x + (line.w * at) / size - 0.4, y: line.y - 0.2, w: (line.w * needle.length) / size + 0.8, h: line.h + 0.4 });
+          const around = [lines[index - 1], line, lines[index + 1]].filter((item) => item && item.page === line.page).map((item) => item!.str.trim()).join(" ");
+          hits.push({ page: line.page, snippet: around.length > 220 ? `${around.slice(0, 217)}…` : around, text: line.str });
+          at = norm.indexOf(needle, at + needle.length);
+        }
+      });
+      setMarks((current) => [...current.filter((mark) => mark.kind !== "search"), ...found]);
+      return hits;
+    },
+  }), [linesFor, lines, state]);
 
   const onScroll = () => {
     const holderScroller = scroller.current; if (!holderScroller) return;
@@ -157,7 +182,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
   return <section className="card pdf-card" aria-label="Documento do edital">
     <div className="pdf-bar">
       <div className="pdf-title"><strong>{title}</strong><span>Documento original, página por página, como foi publicado no PNCP</span></div>
-      <div className="pdf-legend"><span className="lg lg-term">Palavra-chave</span><span className="lg lg-ev">Evidência</span>{state === "ready" && <span className="pdf-count">{termCount} {termCount === 1 ? "marcação" : "marcações"}</span>}</div>
+      <div className="pdf-legend"><span className="lg lg-term">Palavra-chave</span><span className="lg lg-ev">Evidência</span><span className="lg lg-search">Busca</span>{state === "ready" && <span className="pdf-count">{termCount} {termCount === 1 ? "marcação" : "marcações"}</span>}</div>
       {state === "ready" && <span className="pdf-count">Página {current} de {pages.length}</span>}
       <div className="pdf-zoom" role="group" aria-label="Zoom">
         <button type="button" aria-label="Diminuir" onClick={() => setZoom((value) => ZOOMS[Math.max(0, ZOOMS.indexOf(value) - 1)])}><Minus size={13}/></button>

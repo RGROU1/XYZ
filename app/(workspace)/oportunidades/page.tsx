@@ -17,7 +17,7 @@ export default function OpportunitiesPage() {
   const [region, setRegion] = useState("Brasil");
   const [ufs, setUfs] = useState<string[]>([]);
   const [segments, setSegments] = useState<string[]>([]);
-  const [minScore, setMinScore] = useState("30");
+  const [minScore, setMinScore] = useState("0");
   const [status, setStatus] = useState("");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
@@ -26,7 +26,7 @@ export default function OpportunitiesPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<"table" | "columns">("table");
-  useEffect(() => { const initial = new URLSearchParams(window.location.search).get("segments"); if (initial) setSegments(initial.split(",").filter((value) => SEGMENTS.some((item) => item.id === value))); }, []);
+  useEffect(() => { const query = new URLSearchParams(window.location.search); const initial = query.get("segments"); if (initial) setSegments(initial.split(",").filter((value) => SEGMENTS.some((item) => item.id === value))); const score = Number(query.get("minScore")); if (query.has("minScore") && Number.isInteger(score) && score >= 0 && score <= 100) setMinScore(String(score)); }, []);
   const availableUfs = useMemo(() => region === "Brasil" ? allUfs : allUfs.filter((uf) => REGIONS[uf] === region), [region]);
   useEffect(() => setUfs((current) => current.filter((uf) => availableUfs.includes(uf))), [availableUfs]);
   useEffect(() => { setPage(1); }, [search, region, ufs, segments, minScore, status, fromDate, toDate]);
@@ -42,10 +42,10 @@ export default function OpportunitiesPage() {
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [page, search, region, ufs, segments, minScore, status, fromDate, toDate]);
 
-  return <div className="page-content"><div className="page-head"><div><div className="eyebrow">Radar de editais</div><h1>Oportunidades</h1><p>Filtre por categoria, região e prazo. Cada cor identifica uma categoria em todo o Radar.</p></div><div className="view-toggle" role="group" aria-label="Forma de exibir"><button type="button" aria-pressed={view === "table"} onClick={() => setView("table")}>Tabela</button><button type="button" aria-pressed={view === "columns"} onClick={() => setView("columns")}>Colunas por categoria</button></div></div>
+  return <div className="page-content"><div className="page-head"><div><div className="eyebrow">Radar de editais</div><h1>Oportunidades</h1><p>Lista geral dos editais coletados, da maior para a menor aderência. Filtre por categoria, região e prazo.</p></div><div className="view-toggle" role="group" aria-label="Forma de exibir"><button type="button" aria-pressed={view === "table"} onClick={() => setView("table")}>Tabela</button><button type="button" aria-pressed={view === "columns"} onClick={() => setView("columns")}>Colunas por categoria</button></div></div>
     <section className="card filterbar" aria-label="Filtros de oportunidades"><div className="search-box"><Search size={14}/><input className="input" aria-label="Buscar edital, órgão ou objeto" placeholder="Buscar órgão, edital ou objeto…" value={search} onChange={(event) => setSearch(event.target.value)}/></div>
       <select className="select" aria-label="Região" value={region} onChange={(event) => setRegion(event.target.value)}>{regions.map((value) => <option key={value}>{value}</option>)}</select><MultiSelect label="UFs" options={availableUfs.map((uf) => ({ value: uf, label: uf }))} selected={ufs} onChange={setUfs}/><MultiSelect label="Segmentos" options={SEGMENTS.map((item) => ({ value: item.id, label: item.name }))} selected={segments} onChange={setSegments}/>
-      <select className="select" aria-label="Recorte de relevância" value={minScore === "30" ? "30" : minScore === "1" ? "1" : minScore === "0" ? "0" : "custom"} onChange={(event) => setMinScore(event.target.value)}><option value="30">Com evidência de produto</option><option value="1">Incluir indícios para revisão</option><option value="0">Toda a base coletada</option>{!["30","1","0"].includes(minScore) && <option value="custom">Filtro personalizado</option>}</select>
+      <select className="select" aria-label="Recorte de relevância" value={minScore === "30" ? "30" : minScore === "1" ? "1" : minScore === "0" ? "0" : "custom"} onChange={(event) => setMinScore(event.target.value)}><option value="0">Toda a base coletada</option><option value="1">Com alguma aderência</option><option value="30">Aderência de 30% ou mais</option>{!["30","1","0"].includes(minScore) && <option value="custom">Filtro personalizado</option>}</select>
       <label className="meta-item" style={{ gap: 5 }}>Aderência ≥ <input className="input" type="number" min="0" max="100" step="1" aria-label="Aderência mínima" value={minScore} onChange={(event) => setMinScore(event.target.value)} style={{ width: 70 }}/>%</label>
       <select className="select" aria-label="Status de triagem" value={status} onChange={(event) => setStatus(event.target.value)}><option value="">Todos os status</option>{TRIAGE_STATUSES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
       <label className="meta-item">De <input className="input" type="date" aria-label="Encerramento a partir de" value={fromDate} onChange={(event) => setFromDate(event.target.value)}/></label><label className="meta-item">Até <input className="input" type="date" aria-label="Encerramento até" value={toDate} onChange={(event) => setToDate(event.target.value)}/></label>

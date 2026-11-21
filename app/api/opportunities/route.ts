@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
     const ufs = Array.from(new Set((params.get("ufs") || "").split(",").filter((value) => validUfs.has(value.toUpperCase())).map((value) => value.toUpperCase())));
     const search = (params.get("search") || "").trim().replace(/[%,().]/g, " ").slice(0, 120);
     const region = params.get("region");
-    const minScore = Number(params.get("minScore") ?? "30");
+    const minScore = Number(params.get("minScore") ?? "0");
     const status = params.get("status");
     const fromDate = params.get("fromDate");
     const toDate = params.get("toDate");

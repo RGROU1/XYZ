@@ -3,10 +3,10 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, FileText, RefreshCw, Send } from "lucide-react";
+import { ArrowLeft, FileText, RefreshCw, Search, Send } from "lucide-react";
 import { ApiError } from "@/components/multi-select";
 import { SegmentBadge } from "@/components/segment-badge";
-import { PdfViewer, type PdfViewerHandle } from "@/components/pdf-viewer";
+import { PdfViewer, type PdfViewerHandle, type SearchHit } from "@/components/pdf-viewer";
 import { SEGMENTS, TRIAGE_STATUSES } from "@/lib/shared/constants";
 
 type Source = Record<string, any>;
@@ -32,7 +32,7 @@ function jsonArray(value: unknown): Array<Record<string, unknown>> { if (Array.i
 
 export default function OpportunityDetailPage() {
   const params = useParams<{ id: string }>(); const id = params.id;
-  const [payload, setPayload] = useState<Payload | null>(null); const [error, setError] = useState(""); const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(""); const [notice, setNotice] = useState(""); const [question, setQuestion] = useState(""); const [answer, setAnswer] = useState(""); const [citations, setCitations] = useState<Citation[]>([]); const [revision, setRevision] = useState(0);
+  const [payload, setPayload] = useState<Payload | null>(null); const [error, setError] = useState(""); const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(""); const [notice, setNotice] = useState(""); const [question, setQuestion] = useState(""); const [answer, setAnswer] = useState(""); const [citations, setCitations] = useState<Citation[]>([]); const [revision, setRevision] = useState(0); const [hits, setHits] = useState<SearchHit[] | null>(null); const [searched, setSearched] = useState("");
   const [files, setFiles] = useState<PncpFile[] | null>(null); const [filesError, setFilesError] = useState(""); const [activeFile, setActiveFile] = useState<number | null>(null); const [discarding, setDiscarding] = useState(false);
   const viewer = useRef<PdfViewerHandle>(null);
 
@@ -53,7 +53,13 @@ export default function OpportunityDetailPage() {
     catch (cause) { setNotice(cause instanceof Error ? cause.message : "Não foi possível atualizar o status."); } finally { setBusy(""); }
   }
   async function processDocuments() { setBusy("documents"); setNotice(""); try { const response = await fetch(`/api/opportunities/${encodeURIComponent(id)}/documents`, { method: "POST" }); const body = await response.json(); if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`); setNotice(`Processamento concluído: ${body.found ?? 0} anexos encontrados, ${body.processed ?? 0} processados, ${body.skipped ?? 0} ignorados, ${body.pages ?? 0} páginas.`); setRevision((n) => n + 1); } catch (cause) { setNotice(cause instanceof Error ? cause.message : "Não foi possível processar os anexos."); } finally { setBusy(""); } }
-  async function ask(event: FormEvent<HTMLFormElement>) { event.preventDefault(); setBusy("ask"); setAnswer(""); setCitations([]); setNotice(""); try { const response = await fetch(`/api/opportunities/${encodeURIComponent(id)}/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question }) }); const body = await response.json(); if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`); setAnswer(typeof body.answer === "string" ? body.answer : ""); setCitations(Array.isArray(body.citations) ? body.citations as Citation[] : []); } catch (cause) { setNotice(cause instanceof Error ? cause.message : "Não foi possível consultar os anexos."); } finally { setBusy(""); } }
+  function searchDocument(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); const term = question.trim(); if (term.length < 2) return;
+    const result = viewer.current?.search(term) ?? null;
+    setSearched(term); setHits(result);
+    if (result?.length) viewer.current?.jumpTo({ page: result[0].page, text: result[0].text });
+  }
+  async function ask() { setBusy("ask"); setAnswer(""); setCitations([]); setNotice(""); try { const response = await fetch(`/api/opportunities/${encodeURIComponent(id)}/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question }) }); const body = await response.json(); if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`); setAnswer(typeof body.answer === "string" ? body.answer : ""); setCitations(Array.isArray(body.citations) ? body.citations as Citation[] : []); } catch (cause) { setNotice(cause instanceof Error ? cause.message : "Não foi possível consultar os anexos."); } finally { setBusy(""); } }
 
   const opportunity = payload?.opportunity;
   const source: Source = opportunity?.fonte_json ?? {};
@@ -100,9 +106,19 @@ export default function OpportunityDetailPage() {
           {evidence.length ? <div className="evidence-list">{evidence.map((item, index) => <button type="button" className="evidence-item" key={`${String(item.termo)}-${index}`} onClick={() => viewer.current?.jumpTo({ page: Number(item.pagina) || null, text: String(item.trecho || "") })}><div className="evidence-term">{String(item.termo || "Evidência")}{item.fonte ? ` · ${String(item.fonte)}` : ""}{item.pagina ? ` · página ${String(item.pagina)}` : ""}</div><div className="evidence-text">{String(item.trecho || "Trecho não informado")}</div></button>)}</div> : null}
           {payload?.segments.length ? <div className="term-list">{payload.segments.map((entry) => <div className="term-chip" key={entry.segmento_id}><SegmentBadge segmentId={entry.segmento_id}/><strong>{entry.aderencia_percentual}%</strong></div>)}</div> : null}
         </section>
-        <section className="card side-panel"><div className="terms-card-head"><div><h3>Busca de termos no edital</h3><p>Digite um termo ou uma pergunta. A resposta mostra onde aquilo aparece nos anexos, com a origem do trecho.</p></div><button className="button button-small" onClick={() => void processDocuments()} disabled={Boolean(busy)} title="Lê os anexos do PNCP para permitir perguntas"><RefreshCw size={12}/> Ler anexos</button></div>
-          <div className="chat-box"><div className="chat-messages" aria-live="polite">{answer && <div className="chat-message assistant">{answer}</div>}{citations.map((citation, index) => <button type="button" className="evidence-item" key={citation.chunkId || index} onClick={() => viewer.current?.jumpTo({ page: citation.page ?? null, text: citation.excerpt ?? null })}><div className="evidence-term">{citation.document || "Documento"}{citation.page != null ? ` · página ${citation.page}` : ""} · ver no documento</div><div className="evidence-text">“{citation.excerpt || "Trecho não retornado"}”</div></button>)}{answer && citations.length === 0 && <div className="callout">A resposta não veio acompanhada de trechos verificáveis.</div>}</div>
-            <form className="chat-form" onSubmit={(event) => void ask(event)}><input className="input" minLength={3} maxLength={1200} aria-label="Termo ou pergunta sobre o edital" placeholder="Ex.: prazo de entrega, garantia, amostra" value={question} onChange={(event) => setQuestion(event.target.value)}/><button className="button button-primary" type="submit" disabled={busy === "ask" || question.trim().length < 3} aria-label="Buscar"><Send size={13}/></button></form></div>
+        <section className="card side-panel"><div className="terms-card-head"><div><h3>Busca de termos no edital</h3><p>Digite um termo. O Radar procura no documento aberto, marca cada ocorrência e lista as páginas.</p></div><button className="button button-small" onClick={() => void processDocuments()} disabled={Boolean(busy)} title="Lê os anexos do PNCP para permitir perguntas"><RefreshCw size={12}/> Ler anexos</button></div>
+          <form className="chat-form" onSubmit={searchDocument}><input className="input" maxLength={1200} aria-label="Termo para buscar no edital" placeholder="Ex.: prazo de entrega, garantia, amostra" value={question} onChange={(event) => setQuestion(event.target.value)}/><button className="button button-primary" type="submit" disabled={question.trim().length < 2} aria-label="Buscar no documento"><Search size={13}/> Buscar</button></form>
+          <div className="search-results" aria-live="polite">
+            {hits === null && searched ? <div className="callout">O documento ainda não terminou de carregar. Tente de novo em instantes.</div> : null}
+            {hits && <div className="search-count"><b>{hits.length >= 200 ? "200+" : hits.length}</b> {hits.length === 1 ? "ocorrência" : "ocorrências"} de “{searched}” no documento aberto{hits.length ? " · clique para ir ao trecho" : ""}</div>}
+            {hits?.slice(0, 50).map((hit, index) => <button type="button" className="evidence-item" key={`${hit.page}-${index}`} onClick={() => viewer.current?.jumpTo({ page: hit.page, text: hit.text })}><div className="evidence-term">Página {hit.page}</div><div className="evidence-text">{hit.snippet}</div></button>)}
+            {hits && hits.length > 50 && <p className="card-note">Mostrando as 50 primeiras. Todas estão marcadas no documento.</p>}
+          </div>
+          <details className="ask-ai"><summary>Perguntar aos anexos com IA</summary>
+            <p className="card-note">Usa os anexos lidos pelo botão “Ler anexos”. A resposta cita o trecho de origem.</p>
+            <div className="chat-messages" aria-live="polite">{answer && <div className="chat-message assistant">{answer}</div>}{citations.map((citation, index) => <button type="button" className="evidence-item" key={citation.chunkId || index} onClick={() => viewer.current?.jumpTo({ page: citation.page ?? null, text: citation.excerpt ?? null })}><div className="evidence-term">{citation.document || "Documento"}{citation.page != null ? ` · página ${citation.page}` : ""} · ver no documento</div><div className="evidence-text">“{citation.excerpt || "Trecho não retornado"}”</div></button>)}{answer && citations.length === 0 && <div className="callout">A resposta não veio acompanhada de trechos verificáveis.</div>}</div>
+            <button className="button" type="button" onClick={() => void ask()} disabled={busy === "ask" || question.trim().length < 3}><Send size={13}/> {busy === "ask" ? "Consultando…" : "Perguntar"}</button>
+          </details>
           {payload?.documents.length ? <p className="card-note">{payload.documents.length} anexo(s) lido(s) · {payload.documents.reduce((sum, doc) => sum + (doc.paginas ?? 0), 0)} páginas</p> : null}
         </section>
       </div>
