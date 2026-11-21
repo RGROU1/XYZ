@@ -1,6 +1,6 @@
 # Radar de Licitações SisnacMed
 
-Aplicação independente com Next.js, Supabase/PostgreSQL e OpenAI. O painel abre diretamente e permite consultar e alterar os dados.
+Aplicação independente com Next.js, Supabase/PostgreSQL e Claude api. O painel abre diretamente e permite consultar e alterar os dados.
 
 ## Executar no Mac
 
