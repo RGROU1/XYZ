@@ -1,0 +1,7 @@
+RADAR SISNACMED INDEPENDENTE — 21/11/2026
+
+Código executável localmente ou em hospedagem Node.js/Docker.
+O painel abre diretamente. Visitantes podem consultar e alterar os dados pela aplicação.
+Conexões necessárias: Supabase e OpenAI. Consulte README.md.
+Sincronização automática opcional via agendador HTTP com CRON_SECRET.
+Dados reais, anexos do Storage e credenciais precisam ser preservados separadamente.
