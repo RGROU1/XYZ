@@ -45,7 +45,13 @@ export async function GET(request: NextRequest) {
     });
     if (error) return NextResponse.json({ error: "Não foi possível consultar as oportunidades. Confira se a função filtrar_oportunidades da versão atual do schema Supabase foi aplicada." }, { status: 503 });
     const total = Number(data?.[0]?.total_count ?? 0);
-    return NextResponse.json({ data: data ?? [], total, page, pageSize, pages: Math.ceil(total / pageSize) }, { headers: { "cache-control": "no-store" } });
+    const rows: Array<Record<string, unknown>> = data ?? [];
+    if (rows.length) {
+      const { data: extra } = await getSupabaseAdmin().from("licitacoes").select("id,modalidade:fonte_json->>modalidadeNome").in("id", rows.map((row) => row.id as string));
+      const byId = new Map((extra ?? []).map((row: { id: string; modalidade: string | null }) => [row.id, row.modalidade]));
+      rows.forEach((row) => { row.modalidade = byId.get(row.id as string) ?? null; });
+    }
+    return NextResponse.json({ data: rows, total, page, pageSize, pages: Math.ceil(total / pageSize) }, { headers: { "cache-control": "no-store" } });
   } catch {
     return NextResponse.json({ error: "Supabase indisponível ou ainda sem configuração inicial." }, { status: 503 });
   }
