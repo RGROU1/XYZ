@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pause, Play, Plus, Search, Target, Upload, X } from "lucide-react";
-import { Err as ApiError } from "@/lib/client/radar";
+import { Err as ApiError, useRadar } from "@/lib/client/radar";
 import { SEGMENTS } from "@/lib/shared/constants";
 
 type Kind = "ancora" | "contexto" | "exclusao";
@@ -29,17 +29,36 @@ export default function TermsMapPage() {
   const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => { const initial = new URLSearchParams(window.location.search).get("group"); if (initial && SEGMENTS.some((item) => item.id === initial)) setGroup(initial); }, []);
-  const load = useCallback(async () => {
-    setLoading(true); setError("");
+  const { reload: reloadRadar } = useRadar();
+  const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [synced, setSynced] = useState("");
+  const load = useCallback(async (silent = false) => {
+    if (!silent) { setLoading(true); setError(""); }
     try {
       const response = await fetch(`/api/terms?group=${encodeURIComponent(group)}`, { cache: "no-store" });
       const body = await response.json();
       if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`);
       setData(body as TermResponse);
-    } catch (cause) { setData(null); setError(cause instanceof Error ? cause.message : "Falha ao carregar o vocabulário."); }
-    finally { setLoading(false); }
+    } catch (cause) { if (!silent) { setData(null); setError(cause instanceof Error ? cause.message : "Falha ao carregar o vocabulário."); } }
+    finally { if (!silent) setLoading(false); }
   }, [group]);
   useEffect(() => { void load(); }, [load]);
+  // Edições feitas direto na tabela do Supabase aparecem aqui sem recarregar a página
+  // e, quando o vocabulário mudou, a aderência da base é recalculada sozinha.
+  const syncScores = useCallback(async () => {
+    try {
+      const response = await fetch("/api/terms/rescore?ifChanged=1", { method: "POST" });
+      const body = await response.json().catch(() => ({}));
+      if (response.ok && body.updated !== undefined) { setSynced(`Aderência recalculada às ${new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}: ${body.updated} editais mudaram.`); await reloadRadar(); }
+    } catch { /* tenta de novo no próximo ciclo */ }
+  }, [reloadRadar]);
+  useEffect(() => {
+    const tick = () => { if (document.visibilityState === "visible") { void load(true); void syncScores(); } };
+    const timer = setInterval(tick, 15000);
+    window.addEventListener("focus", tick);
+    return () => { clearInterval(timer); window.removeEventListener("focus", tick); };
+  }, [load, syncScores]);
+  const changed = useCallback(() => { if (syncTimer.current) clearTimeout(syncTimer.current); syncTimer.current = setTimeout(() => void syncScores(), 1500); }, [syncScores]);
 
   const call = async (url: string, init: RequestInit) => { const response = await fetch(url, init); const body = await response.json().catch(() => ({})); if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`); return body as Record<string, unknown>; };
   const segment = SEGMENTS.find((item) => item.id === group) ?? SEGMENTS[0];
@@ -49,7 +68,7 @@ export default function TermsMapPage() {
   async function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); const value = term.trim(); if (!value) return;
     setBusy("add"); setNotice(null);
-    try { await call("/api/terms", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ group, term: value, tipo: kind, weight: 1 }) }); setTerm(""); await load(); }
+    try { await call("/api/terms", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ group, term: value, tipo: kind, weight: 1 }) }); setTerm(""); await load(); changed(); }
     catch (cause) { setNotice({ ok: false, text: cause instanceof Error ? cause.message : "Não foi possível adicionar o termo." }); }
     finally { setBusy(null); }
   }
@@ -61,14 +80,14 @@ export default function TermsMapPage() {
   }
   async function toggle(item: Term) {
     setBusy(item.id); setNotice(null);
-    try { await call(`/api/terms/${encodeURIComponent(item.id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ativo: !item.ativo }) }); setData((current) => current && { ...current, terms: current.terms.map((entry) => entry.id === item.id ? { ...entry, ativo: !item.ativo } : entry) }); }
+    try { await call(`/api/terms/${encodeURIComponent(item.id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ativo: !item.ativo }) }); setData((current) => current && { ...current, terms: current.terms.map((entry) => entry.id === item.id ? { ...entry, ativo: !item.ativo } : entry) });  changed(); }
     catch (cause) { setNotice({ ok: false, text: cause instanceof Error ? cause.message : "Não foi possível alterar o termo." }); }
     finally { setBusy(null); }
   }
   async function remove(item: Term) {
     if (!window.confirm(`Excluir o termo “${item.termo}”?`)) return;
     setBusy(item.id); setNotice(null);
-    try { await call(`/api/terms/${encodeURIComponent(item.id)}`, { method: "DELETE" }); setData((current) => current && { ...current, terms: current.terms.filter((entry) => entry.id !== item.id) }); }
+    try { await call(`/api/terms/${encodeURIComponent(item.id)}`, { method: "DELETE" }); setData((current) => current && { ...current, terms: current.terms.filter((entry) => entry.id !== item.id) });  changed(); }
     catch (cause) { setNotice({ ok: false, text: cause instanceof Error ? cause.message : "Não foi possível excluir o termo." }); }
     finally { setBusy(null); }
   }
@@ -78,7 +97,7 @@ export default function TermsMapPage() {
       const form = new FormData(); form.set("group", group); form.set("file", file);
       const body = await call("/api/terms/import", { method: "POST", body: form });
       setNotice({ ok: true, text: `Importação concluída: ${String(body.imported ?? 0)} termos importados, ${String(body.invalid ?? 0)} ignorados.` });
-      await load();
+      await load(); changed();
     } catch (cause) { setNotice({ ok: false, text: cause instanceof Error ? cause.message : "Não foi possível importar o arquivo." }); }
     finally { setBusy(null); if (fileInput.current) fileInput.current.value = ""; }
   }
@@ -102,6 +121,7 @@ export default function TermsMapPage() {
         <input ref={fileInput} type="file" hidden accept=".csv,.xlsx,.xls,.txt,.pdf" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importFile(file); }}/>
       </div>
       {notice && <div className={notice.ok ? "okmsg" : "err"} role="status">{notice.text}</div>}
+      <p className="nt-live" role="status">Sincronizado com a tabela mapa_termos do Supabase: mudanças feitas lá aparecem aqui em até 15 segundos e a aderência é recalculada sozinha.{synced ? ` ${synced}` : ""}</p>
       {error ? <ApiError message={error} onRetry={() => void load()}/> : <div className="nt-chips" aria-busy={loading}>
         {visible.map((item) => <span key={item.id} className={`ntc ${item.tipo} ${item.ativo ? "" : "off"}`} title={`${KINDS.find((entry) => entry.id === item.tipo)?.label}${item.ativo ? "" : " · pausado"}`}>
           <span className="tx">{item.termo}</span>

@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/server/supabase";
+import { rescoreIfVocabularyChanged } from "@/lib/server/rescore";
+
+export const maxDuration = 120;
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +19,8 @@ const dayBR = (value: string | null) => {
  */
 export async function GET() {
   try {
+    // Termos alterados no site ou direto no Supabase entram na aderência antes de montar o painel.
+    await rescoreIfVocabularyChanged().catch(() => null);
     const db = getSupabaseAdmin();
     const [totalResult, connectorResult] = await Promise.all([
       db.from("licitacoes").select("id", { count: "exact", head: true }),
