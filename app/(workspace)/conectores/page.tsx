@@ -1,34 +1,52 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Clock3, Play, RefreshCw, Server, Workflow } from "lucide-react";
-import { ApiError } from "@/components/multi-select";
+import { Err, fmtD, fmtHM, fmtTs } from "@/lib/client/radar";
 
-type Connector = { id: string; codigo: string; nome: string; descricao: string | null; endpoint_base: string | null; status: string; ativo: boolean; ultima_sincronizacao: string | null; total_coletado: number; ultima_mensagem: string | null } | null;
-type Run = { id: string; origem: string; status: string; itens_recebidos: number | null; itens_novos: number | null; anexos_processados: number | null; mensagem: string | null; iniciada_em: string; concluida_em: string | null };
-type Schedule = { codigo: string; ativa: boolean; ultima_execucao: string | null; ultimo_status: string | null; mensagem: string | null; updated_at: string } | null;
-type Check = { code: string; name: string; status: "conectado" | "desconectado" | "erro"; detail: string; checkedAt: string };
-type ConnectorPayload = { connector: Connector; runs: Run[]; schedule: Schedule };
-const dateTime = (value?: string | null) => { if (!value) return "—"; const date = new Date(value); return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("pt-BR", { dateStyle: "medium", timeStyle: "short" }).format(date); };
+type Connector = { status: string; ultima_sincronizacao: string | null; total_coletado: number; ultima_mensagem: string | null } | null;
+type Run = { id: string; origem: string; status: string; itens_recebidos: number | null; itens_novos: number | null; mensagem: string | null; iniciada_em: string; concluida_em: string | null };
+type Check = { code: string; name: string; status: "conectado" | "desconectado" | "erro"; detail: string };
+const pill = (status?: string) => status === "conectado" ? "ok" : status === "erro" ? "crit" : "warn";
 
 export default function ConnectorsPage() {
-  const [data, setData] = useState<ConnectorPayload | null>(null); const [checks, setChecks] = useState<Check[] | null>(null); const [loading, setLoading] = useState(true); const [error, setError] = useState(""); const [healthError, setHealthError] = useState(""); const [busy, setBusy] = useState(""); const [message, setMessage] = useState(""); const [revision, setRevision] = useState(0);
-  const load = useCallback(async () => { setLoading(true); setError(""); setHealthError(""); const [connectorResult, healthResult] = await Promise.allSettled([fetch("/api/connectors", { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`); return body as ConnectorPayload; }), fetch("/api/health/connectors", { cache: "no-store" }).then(async (response) => { const body = await response.json(); if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`); return body as { checks: Check[] }; })]);
-    if (connectorResult.status === "fulfilled") setData(connectorResult.value); else { setData(null); setError(connectorResult.reason instanceof Error ? connectorResult.reason.message : "Falha ao carregar estado/histórico."); }
-    if (healthResult.status === "fulfilled") setChecks(healthResult.value.checks); else { setChecks(null); setHealthError(healthResult.reason instanceof Error ? healthResult.reason.message : "Falha ao consultar conectividade."); }
-    setLoading(false);
+  const [data, setData] = useState<{ connector: Connector; runs: Run[] } | null>(null);
+  const [checks, setChecks] = useState<Check[] | null>(null);
+  const [error, setError] = useState(""); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const load = useCallback(async () => {
+    setError("");
+    const [a, b] = await Promise.allSettled([
+      fetch("/api/connectors", { cache: "no-store" }).then(async (r) => { const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || `Falha HTTP ${r.status}`); return j; }),
+      fetch("/api/health/connectors", { cache: "no-store" }).then(async (r) => { const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || `Falha HTTP ${r.status}`); return j.checks as Check[]; }),
+    ]);
+    if (a.status === "fulfilled") setData(a.value); else setError(a.reason instanceof Error ? a.reason.message : "Falha ao carregar.");
+    if (b.status === "fulfilled") setChecks(b.value);
   }, []);
-  useEffect(() => { void load(); }, [load, revision]);
-  const refresh = () => setRevision((value) => value + 1);
-  async function syncNow() { setBusy("sync"); setMessage(""); try { const response = await fetch("/api/ingestion/sync", { method: "POST" }); const body = await response.json(); if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`); setMessage(`Sincronização concluída: ${body.received ?? 0} recebidos, ${body.newCount ?? 0} novos/atualizados, ${body.saved ?? 0} salvos. ${body.pagesRead ?? 0} páginas lidas. ${body.scanComplete ? "Varredura do dia concluída." : "A varredura do dia continua na próxima rodada."}`); refresh(); } catch (cause) { setMessage(cause instanceof Error ? cause.message : "A sincronização falhou."); } finally { setBusy(""); } }
-  const connector = data?.connector;
-  return <div className="page-content"><div className="page-head"><div><div className="eyebrow">Integrações e operação</div><h1>Conectores</h1><p>Disponibilidade, coleta no PNCP e agendamento na Vercel.</p></div><div className="head-actions"><button className="button" onClick={refresh} disabled={loading}><RefreshCw size={14}/> Atualizar estados</button><button className="button button-primary" onClick={() => void syncNow()} disabled={Boolean(busy)}><Play size={13}/> Sincronizar agora</button></div></div>
-    {error && <ApiError message={error} onRetry={refresh}/>}<section className="connector-grid"><article className="card connector-card"><div className="connector-head"><span className="connector-logo"><Server size={17}/></span><span className={`connection-state ${connector?.status === "conectado" ? "online" : connector?.status === "erro" ? "error" : ""}`}><span className="status-dot"/>{connector ? connector.status : error ? "Dados indisponíveis" : "Sem registro"}</span></div><h2>PNCP</h2><p>{connector?.descricao || "Conector de oportunidades do Portal Nacional de Contratações Públicas."}</p><div className="connector-meta">{connector ? `Coletados: ${Number(connector.total_coletado).toLocaleString("pt-BR")}` : error ? "Estado não carregado por erro da API." : "O endpoint não retornou conector PNCP."}</div><div className="connector-meta">Última sincronização: {dateTime(connector?.ultima_sincronizacao)}</div>{connector?.ultima_mensagem && <div className="error-banner">{connector.ultima_mensagem}</div>}</article>
-      <article className="card connector-card"><div className="connector-head"><span className="connector-logo"><Activity size={17}/></span><span className="connection-state">{checks ? `${checks.length} verificações` : "Sem resposta"}</span></div><h2>Healthcheck real</h2><p>Chamadas de conectividade feitas pelo endpoint de health.</p>{healthError ? <div className="error-banner">{healthError}</div> : checks?.map((check) => <div key={check.code} className="connector-meta"><div className={`connection-state ${check.status === "conectado" ? "online" : check.status === "erro" ? "error" : ""}`}><span className="status-dot"/>{check.name} · {check.status}</div><div style={{ marginTop: 4, lineHeight: 1.5 }}>{check.detail}</div><small>Verificado {dateTime(check.checkedAt)}</small></div>)}{loading && !checks && <div className="loading">Consultando conectividade…</div>}</article>
-      <article className="card connector-card"><div className="connector-head"><span className="connector-logo"><Workflow size={17}/></span><span className="connection-state online"><span className="status-dot"/>Vercel Cron</span></div><h2>Coleta automática</h2><p>A Vercel chama a coleta duas vezes por dia, às 7h e às 13h (horário de Brasília), conforme o arquivo vercel.json do repositório.</p><div className="callout"><strong>Configuração</strong><br/>A variável <code>CRON_SECRET</code> precisa existir no projeto da Vercel. Sem ela a rota responde 503 e nada é coletado. Cada rodada continua a varredura do dia de onde a anterior parou.</div><div className="connector-meta">As execuções aparecem no histórico abaixo com origem “agendada”.</div>
-      </article></section>
-    {message && <div className={/concluída|registrada|pausada/i.test(message) ? "success-banner" : "error-banner"} role="status">{message}</div>}
-    <section className="card" style={{ marginTop: 16 }}><header className="card-head"><div><h2 className="card-title">Histórico de sincronização</h2><div className="card-note">Execuções fornecidas pelo endpoint de conectores · até 15 eventos</div></div><Clock3 size={15} color="var(--muted)"/></header>{error ? <div className="empty-state">Histórico indisponível por erro do endpoint.</div> : data?.runs.length ? <div className="table-wrap"><table className="table"><thead><tr><th>Início</th><th>Origem</th><th>Status</th><th>Recebidos</th><th>Novos</th><th>Anexos</th><th>Mensagem</th></tr></thead><tbody>{data.runs.map((run) => <tr key={run.id}><td>{dateTime(run.iniciada_em)}<div className="table-sub">Fim: {dateTime(run.concluida_em)}</div></td><td>{run.origem}</td><td><span className={`status-pill ${run.status === "concluida" ? "aprovada" : run.status === "erro" ? "descartada" : "em_analise"}`}>{run.status}</span></td><td>{run.itens_recebidos ?? "—"}</td><td>{run.itens_novos ?? "—"}</td><td>{run.anexos_processados ?? "—"}</td><td>{run.mensagem || "—"}</td></tr>)}</tbody></table></div> : <div className="empty-state"><strong>{loading ? "Carregando histórico…" : "Nenhuma execução retornada"}</strong><p>{loading ? "" : "O endpoint não retornou eventos de sincronização."}</p></div>}</section>
-    <div className="card-note" style={{ marginTop: 10 }}>O botão de sincronização chama a rota manual autorizada; registros e resultados exibidos vêm da resposta real do servidor.</div>
-  </div>;
+  useEffect(() => { void load(); }, [load]);
+  async function sync() {
+    setBusy(true); setMsg(null);
+    try { const r = await fetch("/api/ingestion/sync", { method: "POST" }); const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || `Falha HTTP ${r.status}`); setMsg({ ok: true, text: `Coleta concluída: ${j.received ?? 0} recebidos, ${j.saved ?? 0} gravados, ${j.pagesRead ?? 0} páginas lidas.` }); await load(); }
+    catch (e) { setMsg({ ok: false, text: e instanceof Error ? e.message : "A coleta falhou." }); } finally { setBusy(false); }
+  }
+  const check = (code: string) => checks?.find((c) => c.code === code);
+  const conn = data?.connector;
+  const runs = data?.runs ?? [];
+  const sb = check("supabase"); const ai = check("openai"); const pn = check("pncp");
+
+  return <section className="page">
+    <div className="head"><div><div className="eyebrow">Integrações</div><h1>Conectores</h1><p className="sub">Estado real de cada serviço usado pelo Radar.</p></div>
+      <div className="head-actions"><button className="btn" type="button" onClick={() => void load()}>Atualizar estados</button><button className="btn primary" type="button" disabled={busy} onClick={() => void sync()}>{busy ? "Coletando…" : "Sincronizar agora"}</button></div></div>
+    {msg && <div className={msg.ok ? "okmsg" : "err"} role="status">{msg.text}</div>}
+    {error && <Err message={error} onRetry={() => void load()}/>}
+    <div className="conn">
+      <div className="card"><span className={`pill ${pill(conn?.status ?? pn?.status)}`}><i/>{conn?.status === "conectado" ? "Conectado" : conn?.status ?? pn?.status ?? "Verificando"}</span><h2>PNCP</h2><p>API pública de contratações com propostas abertas. {conn ? `${Number(conn.total_coletado).toLocaleString("pt-BR")} editais coletados${conn.ultima_sincronizacao ? `, última coleta em ${fmtTs(conn.ultima_sincronizacao)}` : ""}.` : pn?.detail ?? ""}</p></div>
+      <div className="card"><span className={`pill ${pill(sb?.status)}`}><i/>{sb?.status === "conectado" ? "Ativo" : sb?.status ?? "Verificando"}</span><h2>Supabase</h2><p>{sb?.detail ?? "Banco de dados e armazenamento dos editais."}</p></div>
+      <div className="card"><span className={`pill ${ai?.status === "conectado" ? "ok" : "warn"}`}><i/>{ai?.status === "conectado" ? "Ativo" : "A migrar"}</span><h2>Leitura de anexos (API do Claude)</h2><p>Lê o edital, gera o resumo e responde às perguntas com citação. O código atual ainda chama a OpenAI; a troca para a API do Claude faz parte da próxima entrega. {ai?.status === "conectado" ? "Chave OpenAI ativa." : "Sem chave OpenAI configurada."}</p></div>
+      <div className="card"><span className="pill ok"><i/>Agendado</span><h2>Vercel</h2><p>Hospeda o Radar e roda a coleta automática às 7h e às 13h (Brasília). Precisa da variável CRON_SECRET no projeto da Vercel.</p></div>
+    </div>
+    <div className="card"><div className="card-h"><div><h2>Histórico de coletas</h2><small>Últimas {runs.length} execuções registradas no banco</small></div></div>
+      {runs.length ? <div className="list">{runs.map((r) => <div key={r.id} className="trg" style={{ ["--cc" as string]: r.status === "concluida" ? "var(--ok)" : r.status === "erro" ? "var(--crit)" : "var(--warn)" } as React.CSSProperties}>
+        <span className="stripe"/><div className="open" style={{ cursor: "default" }}><h3>{fmtD(r.iniciada_em)} às {fmtHM(r.iniciada_em)} · {r.origem}</h3><div className="meta"><span className={`st ${r.status === "concluida" ? "aprovada" : r.status === "erro" ? "descartada" : "analise"}`}>{r.status}</span><span>{r.itens_recebidos ?? 0} recebidos</span><span>{r.itens_novos ?? 0} novos</span>{r.mensagem && <span>{r.mensagem}</span>}</div></div><span/>
+      </div>)}</div> : <div className="empty">{data ? "Nenhuma coleta registrada ainda." : "Carregando…"}</div>}
+    </div>
+  </section>;
 }

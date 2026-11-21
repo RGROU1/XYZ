@@ -14,7 +14,7 @@ export type PdfViewerHandle = {
   /** Procura o termo no texto do PDF aberto. Retorna null enquanto o documento não está pronto. */
   search: (term: string) => SearchHit[] | null;
 };
-type Props = { src: string; downloadHref: string; title: string; terms: string[]; evidence: string[] };
+type Props = { src: string; downloadHref: string; title: string; terms: string[]; evidence: string[]; onReady?: (count: (term: string) => number) => void };
 
 const normalize = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[-–]/g, " ");
 const ZOOMS = [0.6, 0.8, 1, 1.25, 1.5, 2];
@@ -23,7 +23,7 @@ const ZOOMS = [0.6, 0.8, 1, 1.25, 1.5, 2];
  * Mostra o arquivo original do edital, página por página, com as marcações por cima.
  * O PDF não é convertido: cada página é desenhada pelo PDF.js a partir do arquivo do PNCP.
  */
-export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ src, downloadHref, title, terms, evidence }, ref) {
+export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ src, downloadHref, title, terms, evidence, onReady }, ref) {
   const scroller = useRef<HTMLDivElement>(null);
   const pageRefs = useRef(new Map<number, HTMLDivElement>());
   const canvasRefs = useRef(new Map<number, HTMLCanvasElement>());
@@ -111,6 +111,12 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
     for (let k = start + 1; k < lines.length && remaining > 0 && lines[k].page === lines[start].page; k += 1) { out.push(lines[k]); remaining -= lines[k].norm.length; }
     return out;
   }, [lines]);
+
+  const readyRef = useRef(onReady); readyRef.current = onReady;
+  useEffect(() => {
+    if (state !== "ready") return;
+    readyRef.current?.((term) => { const needle = normalize(term).replace(/\s+/g, " ").trim(); if (!needle) return 0; let total = 0; lines.forEach((line) => { const text = line.norm.replace(/\s+/g, " "); let at = text.indexOf(needle); while (at >= 0) { total += 1; at = text.indexOf(needle, at + needle.length); } }); return total; });
+  }, [state, lines]);
 
   useEffect(() => {
     if (state !== "ready") return;

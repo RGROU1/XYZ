@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pause, Play, Plus, Search, Target, Upload, X } from "lucide-react";
-import { ApiError } from "@/components/multi-select";
+import { Err as ApiError } from "@/lib/client/radar";
 import { SEGMENTS } from "@/lib/shared/constants";
 
 type Kind = "ancora" | "contexto" | "exclusao";
@@ -77,34 +77,34 @@ export default function TermsMapPage() {
     finally { setBusy(null); if (fileInput.current) fileInput.current.value = ""; }
   }
 
-  return <div className="page-content terms-page">
-    <nav className="terms-tabs" aria-label="Categorias">{SEGMENTS.map((item) => <button type="button" key={item.id} aria-pressed={item.id === group} style={{ "--segment-color": item.color } as React.CSSProperties} onClick={() => { setGroup(item.id); setFilter(""); setNotice(null); }}><i/>{item.name}</button>)}</nav>
-    <section className="terms-panel" style={{ "--segment-color": segment.color } as React.CSSProperties}>
-      <header className="terms-head">
+  return <section className="page">
+    <nav className="nt-tabs" aria-label="Categorias">{SEGMENTS.map((item) => <button type="button" key={item.id} aria-pressed={item.id === group} style={{ "--cc": `var(--c-${item.id})` } as React.CSSProperties} onClick={() => { setGroup(item.id); setFilter(""); setNotice(null); }}><i/>{item.name}</button>)}</nav>
+    <section className="nt-panel" style={{ "--cc": `var(--c-${segment.id})` } as React.CSSProperties}>
+      <header className="nt-head">
         <div><div className="eyebrow">Mapa de termos</div><h1>{segment.name}</h1><p>Termos amplos ampliam a descoberta e podem gerar mais resultados sem interesse.</p></div>
-        <span className="terms-icon" aria-hidden="true"><Target size={22} strokeWidth={1.6}/></span>
+        <span className="nt-icon" aria-hidden="true"><Target size={22} strokeWidth={1.6}/></span>
       </header>
-      <form className="terms-add" onSubmit={(event) => void add(event)}>
+      <form className="nt-add" onSubmit={(event) => void add(event)}>
         <input className="input" maxLength={200} aria-label="Novo termo ou expressão" placeholder="Digite um novo termo ou expressão…" value={term} onChange={(event) => setTerm(event.target.value)}/>
         <select className="select" aria-label="O que o termo faz" value={kind} onChange={(event) => setKind(event.target.value as Kind)} title={KINDS.find((item) => item.id === kind)?.hint}>{KINDS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
-        <button className="button terms-add-btn" type="submit" disabled={busy === "add" || !term.trim() || Boolean(limit && limit.used >= limit.maximum)}><Plus size={16}/> Adicionar</button>
+        <button className="nt-btn" type="submit" disabled={busy === "add" || !term.trim() || Boolean(limit && limit.used >= limit.maximum)}><Plus size={16}/> Adicionar</button>
       </form>
-      <div className="terms-tools">
-        <label className="terms-filter"><Search size={15}/><input aria-label="Filtrar termos desta categoria" placeholder="Filtrar termos desta categoria" value={filter} onChange={(event) => setFilter(event.target.value)}/></label>
-        <span className="terms-meta">{loading ? "Carregando…" : `${visible.length}${filter ? ` de ${data?.terms.length ?? 0}` : ""} termos${limit ? ` · limite ${limit.maximum}` : ""}`}</span>
-        <button type="button" className="terms-import" onClick={() => fileInput.current?.click()} disabled={busy === "import"} title="CSV, XLSX, TXT ou PDF, um termo por linha na primeira coluna"><Upload size={13}/> {busy === "import" ? "Importando…" : "Importar lista"}</button>
+      <div className="nt-tools">
+        <label className="nt-filter"><Search size={15}/><input aria-label="Filtrar termos desta categoria" placeholder="Filtrar termos desta categoria" value={filter} onChange={(event) => setFilter(event.target.value)}/></label>
+        <span className="nt-meta">{loading ? "Carregando…" : `${visible.length}${filter ? ` de ${data?.terms.length ?? 0}` : ""} termos${limit ? ` · limite ${limit.maximum}` : ""}`}</span>
+        <button type="button" className="nt-import" onClick={() => fileInput.current?.click()} disabled={busy === "import"} title="CSV, XLSX, TXT ou PDF, um termo por linha na primeira coluna"><Upload size={13}/> {busy === "import" ? "Importando…" : "Importar lista"}</button>
         <input ref={fileInput} type="file" hidden accept=".csv,.xlsx,.xls,.txt,.pdf" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importFile(file); }}/>
       </div>
-      {notice && <div className={notice.ok ? "success-banner" : "error-banner"} role="status">{notice.text}</div>}
-      {error ? <ApiError message={error} onRetry={() => void load()}/> : <div className="terms-chips" aria-busy={loading}>
-        {visible.map((item) => <span key={item.id} className={`tchip ${item.tipo} ${item.ativo ? "" : "paused"}`} title={`${KINDS.find((entry) => entry.id === item.tipo)?.label}${item.ativo ? "" : " · pausado"}`}>
-          <span className="tchip-text">{item.termo}</span>
+      {notice && <div className={notice.ok ? "okmsg" : "err"} role="status">{notice.text}</div>}
+      {error ? <ApiError message={error} onRetry={() => void load()}/> : <div className="nt-chips" aria-busy={loading}>
+        {visible.map((item) => <span key={item.id} className={`ntc ${item.tipo} ${item.ativo ? "" : "off"}`} title={`${KINDS.find((entry) => entry.id === item.tipo)?.label}${item.ativo ? "" : " · pausado"}`}>
+          <span className="tx">{item.termo}</span>
           <button type="button" aria-label={item.ativo ? `Pausar ${item.termo}` : `Retomar ${item.termo}`} title={item.ativo ? "Pausar" : "Retomar"} disabled={busy === item.id} onClick={() => void toggle(item)}>{item.ativo ? <Pause size={11} strokeWidth={2.2}/> : <Play size={11} strokeWidth={2.2}/>}</button>
           <button type="button" aria-label={`Excluir ${item.termo}`} title="Excluir" disabled={busy === item.id} onClick={() => void remove(item)}><X size={13} strokeWidth={2}/></button>
         </span>)}
-        {!loading && !visible.length && <p className="terms-empty">{filter ? "Nenhum termo com esse filtro." : "Nenhum termo nesta categoria. Adicione o primeiro acima."}</p>}
+        {!loading && !visible.length && <p className="nt-meta">{filter ? "Nenhum termo com esse filtro." : "Nenhum termo nesta categoria. Adicione o primeiro acima."}</p>}
       </div>}
-      <footer className="terms-legend">{KINDS.map((item) => <span key={item.id} className={`tchip-mini ${item.id}`}><i/>{item.label}: {item.hint.toLowerCase()}</span>)}<span className="tchip-mini paused"><i/>Pausado: não entra no cálculo</span></footer>
+      <footer className="nt-legend">{KINDS.map((item) => <span key={item.id} className={`ntl ${item.id}`}><i/>{item.label}: {item.hint.toLowerCase()}</span>)}<span className="ntl off"><i/>Pausado: não entra no cálculo</span></footer>
     </section>
-  </div>;
+  </section>;
 }

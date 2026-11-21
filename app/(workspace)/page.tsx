@@ -2,115 +2,90 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowRight, RefreshCw } from "lucide-react";
-import { ApiError } from "@/components/multi-select";
-import { SEGMENTS } from "@/lib/shared/constants";
+import { useMemo, useState } from "react";
+import { CATS, Err, PRIO, catOf, cv, days, due, fmtD, useRadar } from "@/lib/client/radar";
 
-/** Corte de alta aderência usado na Visão geral (lista e indicadores). */
-const HIGH = 80;
-const MID = 50;
-
-type Row = { id: string; numero_edital: string; orgao: string; uf: string; municipio: string | null; objeto: string; segmento_principal_id: string | null; aderencia_percentual: number; data_encerramento: string; status_triagem: string };
-type Dashboard = { collected: number; rows: Row[]; connector: { status: string; ultima_sincronizacao: string | null; total_coletado: number } | null };
-
+const ALTA = 50;
 const BANDS = [
-  { key: "hi", label: `${HIGH}% ou mais`, min: HIGH, max: 100, opacity: 1 },
-  { key: "mid", label: `${MID}% a ${HIGH - 1}%`, min: MID, max: HIGH - 1, opacity: 0.55 },
-  { key: "lo", label: `1% a ${MID - 1}%`, min: 1, max: MID - 1, opacity: 0.25 },
+  { k: "hi", l: "80% ou mais", a: PRIO, b: 100 },
+  { k: "mid", l: "50% a 79%", a: ALTA, b: PRIO - 1 },
+  { k: "lo", l: "1% a 49%", a: 1, b: ALTA - 1 },
 ] as const;
-
-const daysLeft = (value: string) => { const time = Date.parse(value); return Number.isNaN(time) ? null : Math.ceil((time - Date.now()) / 86400000); };
-const fmtDate = (value: string | null) => { if (!value) return "—"; const time = Date.parse(value); return Number.isNaN(time) ? "—" : new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZone: "America/Sao_Paulo" }).format(time); };
-const fmtDateTime = (value: string | null) => { if (!value) return "nunca"; const time = Date.parse(value); return Number.isNaN(time) ? "—" : new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" }).format(time); };
 const today = new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Sao_Paulo" }).format(new Date());
 
-export default function DashboardPage() {
+export default function HomePage() {
   const router = useRouter();
-  const [data, setData] = useState<Dashboard | null>(null);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const { data, error, loading, reload } = useRadar();
+  const [seg, setSeg] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const [syncMessage, setSyncMessage] = useState("");
-  const [segment, setSegment] = useState<string | null>(null);
+  const [syncMsg, setSyncMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true); setError("");
-    try {
-      const response = await fetch("/api/dashboard", { cache: "no-store", signal });
-      const body = await response.json();
-      if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`);
-      setData(body as Dashboard);
-    } catch (cause) { if (!signal?.aborted) { setData(null); setError(cause instanceof Error ? cause.message : "Erro ao consultar o painel."); } }
-    finally { if (!signal?.aborted) setLoading(false); }
-  }, []);
-  useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort(); }, [load]);
+  const rows = useMemo(() => data?.rows ?? [], [data]);
+  const bars = useMemo(() => CATS.map((c) => {
+    const own = rows.filter((row) => row.segmento_principal_id === c.id);
+    return { c, n: own.length, parts: BANDS.map((band) => ({ ...band, n: own.filter((row) => row.aderencia_percentual >= band.a && row.aderencia_percentual <= band.b).length })) };
+  }).sort((p, q) => q.parts[0].n - p.parts[0].n || q.n - p.n), [rows]);
+  const mx = Math.max(1, ...bars.map((bar) => bar.n));
+  const hi = rows.filter((row) => row.aderencia_percentual >= PRIO);
+  const hi7 = hi.filter((row) => { const d = days(row.data_encerramento); return d != null && d >= 0 && d <= 7; });
+  const segs = new Set(hi.map((row) => row.segmento_principal_id)).size;
+  const maxFit = rows.reduce((max, row) => Math.max(max, row.aderencia_percentual), 0);
+  const list = hi.filter((row) => !seg || row.segmento_principal_id === seg).sort((a, b) => b.aderencia_percentual - a.aderencia_percentual || a.data_encerramento.localeCompare(b.data_encerramento));
 
   async function sync() {
-    setSyncing(true); setSyncMessage("");
+    setSyncing(true); setSyncMsg(null);
     try {
       const response = await fetch("/api/ingestion/sync", { method: "POST" });
       const body = await response.json().catch(() => ({}));
       if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`);
-      setSyncMessage("Coleta concluída. Painel atualizado.");
-      await load();
-    } catch (cause) { setSyncMessage(cause instanceof Error ? cause.message : "Falha na coleta."); }
+      setSyncMsg({ ok: true, text: `Coleta concluída: ${body.received ?? 0} recebidos, ${body.saved ?? 0} gravados. Painel atualizado.` });
+      await reload();
+    } catch (cause) { setSyncMsg({ ok: false, text: cause instanceof Error ? cause.message : "Falha na coleta." }); }
     finally { setSyncing(false); }
   }
-
-  const rows = data?.rows ?? [];
-  const high = rows.filter((row) => row.aderencia_percentual >= HIGH);
-  const high7 = high.filter((row) => { const left = daysLeft(row.data_encerramento); return left != null && left >= 0 && left <= 7; });
-  const highSegments = new Set(high.map((row) => row.segmento_principal_id)).size;
-  const maxFit = rows.reduce((max, row) => Math.max(max, row.aderencia_percentual), 0);
-  const bars = useMemo(() => SEGMENTS.map((item) => {
-    const own = rows.filter((row) => row.segmento_principal_id === item.id);
-    return { ...item, total: own.length, parts: BANDS.map((band) => ({ ...band, n: own.filter((row) => row.aderencia_percentual >= band.min && row.aderencia_percentual <= band.max).length })) };
-  }).sort((a, b) => b.parts[0].n - a.parts[0].n || b.total - a.total), [rows]);
-  const maxTotal = Math.max(1, ...bars.map((bar) => bar.total));
-  const list = high.filter((row) => !segment || row.segmento_principal_id === segment).sort((a, b) => b.aderencia_percentual - a.aderencia_percentual || a.data_encerramento.localeCompare(b.data_encerramento));
-  const segmentName = (id: string | null) => SEGMENTS.find((item) => item.id === id)?.name ?? "Sem categoria";
-  const segmentColor = (id: string | null) => SEGMENTS.find((item) => item.id === id)?.color ?? "var(--muted)";
-
-  function openBand(segmentId: string, min: number, max: number) {
-    if (min >= HIGH) { setSegment(segmentId); return; }
-    router.push(`/oportunidades?segments=${segmentId}&minScore=${min}`);
+  function openBar(id: string, a: number) {
+    if (a >= PRIO) { setSeg(id); document.getElementById("relCard")?.scrollIntoView({ block: "start" }); return; }
+    router.push(`/oportunidades?segments=${id}&minScore=${a}`);
   }
 
-  return <div className="page-content">
-    <div className="page-head">
-      <div><div className="eyebrow">Painel · {today}</div><h1>SisnacMed Licitações</h1><p>Coleta automática no PNCP, classificação pelas palavras-chave de cada segmento e banco com os editais e seus documentos.</p></div>
-      <div className="head-actions"><button className="button" type="button" onClick={() => void sync()} disabled={syncing}><RefreshCw size={14}/> {syncing ? "Coletando…" : "Sincronizar agora"}</button></div>
+  return <section className="page">
+    <div className="head">
+      <div className="hbrand"><div className="eyebrow">Painel · {today}</div><h1>SisnacMed Licitações</h1><p className="sub">Buscador de licitações por palavras-chave: coleta automática no PNCP, classificação pelas palavras-chave definidas e banco de dados com os editais e seus documentos.</p></div>
+      <div className="head-actions"><button className="btn" type="button" onClick={() => void sync()} disabled={syncing}>{syncing ? "Coletando…" : "Sincronizar agora"}</button></div>
     </div>
-    {syncMessage && <div className="callout" role="status">{syncMessage}</div>}
-    {error ? <ApiError message={error} onRetry={() => void load()}/> : !data ? <div className="card loading" role="status">{loading ? "Carregando dados do banco…" : "Nenhum dado retornado."}</div> : <section className="card home-card">
-      <header className="card-head"><div><h2 className="card-title">{rows.length.toLocaleString("pt-BR")} editais com aderência, de {data.collected.toLocaleString("pt-BR")} coletados</h2><div className="card-note">Editais por segmento e faixa de aderência, e a lista só das licitações de alta aderência. A lista geral fica em Oportunidades. Última coleta: {fmtDateTime(data.connector?.ultima_sincronizacao ?? null)}.</div></div></header>
-      <div className="home-kpis">
-        <div><b>{high.length}</b><span>editais com {HIGH}% ou mais</span><small>de {rows.length} com alguma aderência</small></div>
-        <div className={high7.length ? "hot" : ""}><b>{high7.length}</b><span>encerram em até 7 dias</span><small>entre os de {HIGH}% ou mais</small></div>
-        <div><b>{highSegments}<small> de {SEGMENTS.length}</small></b><span>segmentos com oportunidade</span><small>com pelo menos um edital de {HIGH}%+</small></div>
+    {syncMsg && <div className={syncMsg.ok ? "okmsg" : "err"} role="status">{syncMsg.text}</div>}
+    {error ? <Err message={error} onRetry={() => void reload()}/> : !data ? <div className="card loading">{loading ? "Carregando dados do banco…" : "Nenhum dado retornado."}</div> :
+    <div className="card">
+      <div className="card-h"><div><h2>{rows.length.toLocaleString("pt-BR")} editais com aderência, de {data.collected.toLocaleString("pt-BR")} coletados</h2><small>Editais por segmento e faixa de aderência, e a lista só das licitações de alta aderência. A lista geral fica em Oportunidades.</small></div></div>
+      <div className="pk">
+        <button type="button" onClick={() => setSeg(null)}><b>{hi.length}</b><span>editais com 80% ou mais</span><small>de {rows.length} com alguma aderência</small></button>
+        <button type="button" className={hi7.length ? "hot" : ""} onClick={() => setSeg(null)}><b>{hi7.length}</b><span>encerram em até 7 dias</span><small>entre os de 80% ou mais</small></button>
+        <button type="button" onClick={() => setSeg(null)}><b>{segs}<small style={{ fontSize: 16 }}> de {CATS.length}</small></b><span>segmentos com oportunidade</span><small>com pelo menos um edital de 80%+</small></button>
       </div>
-      <div className="home-split">
-        <div className="home-left">
-          <div className="home-cap">Por segmento</div>
-          <div className="seg-bars">{bars.map((bar) => <div className="seg-row" key={bar.id} style={{ "--segment-color": bar.color } as React.CSSProperties}>
-            <span className="seg-name"><i/>{bar.name}</span>
-            <div className="seg-track">{bar.total ? bar.parts.filter((part) => part.n).map((part) => <button type="button" key={part.key} className="seg-part" style={{ width: `${(part.n / maxTotal) * 100}%`, opacity: part.opacity }} title={`${bar.name}: ${part.n} com ${part.label} de aderência`} aria-label={`${bar.name}: ${part.n} com ${part.label}`} onClick={() => openBand(bar.id, part.min, part.max)}>{part.n / maxTotal > 0.07 ? part.n : ""}</button>) : <span className="seg-empty">nenhum edital</span>}</div>
-          </div>)}</div>
-          <div className="seg-legend">{BANDS.map((band) => <span key={band.key}><i style={{ opacity: band.opacity }}/>{band.label}</span>)}<span>Cor = segmento · tom mais forte = mais aderência</span></div>
-          <p className="home-note">{data.collected - rows.length > 0 ? `Os outros ${(data.collected - rows.length).toLocaleString("pt-BR")} editais coletados têm 0% de aderência e não entram no gráfico. ` : ""}Clique na faixa de {HIGH}% ou mais para filtrar a lista ao lado; as outras faixas abrem em Oportunidades.</p>
+      <div className="hsplit">
+        <div className="hleft">
+          <div className="hcap"><span>Por segmento</span></div>
+          <div className="cv-wrap cv sw2"><div className="sb">{bars.map((bar) => <div className="sr" key={bar.c.id} style={cv(bar.c.id)}>
+            <span className="sl"><i/>{bar.c.nome}</span>
+            <div className="sbt">{bar.n ? bar.parts.filter((part) => part.n).map((part) => <button type="button" key={part.k} className={`sp ${part.k}`} style={{ width: `${(part.n / mx * 100).toFixed(2)}%` }} title={`${bar.c.nome}: ${part.n} ${part.n === 1 ? "edital" : "editais"} com ${part.l} de aderência. ${part.k === "hi" ? "Clique para ver na lista ao lado" : "Clique para ver em Oportunidades"}`} aria-label={`${bar.c.nome}: ${part.n} com ${part.l}`} onClick={() => openBar(bar.c.id, part.a)}>{part.n / mx > 0.06 ? part.n : ""}</button>) : <span className="s0">nenhum edital</span>}</div>
+            <span className="sn"><b>{bar.parts[0].n}</b> com 80%+<small>{bar.n} no total</small></span>
+          </div>)}</div></div>
+          <div className="cv-leg"><span className="lgd"><i className="lsq"/>80% ou mais</span><span className="lgd"><i className="lsq" style={{ opacity: 0.55 }}/>50% a 79%</span><span className="lgd"><i className="lsq" style={{ opacity: 0.22 }}/>1% a 49%</span><span className="lgd">Cor = segmento · Tom mais forte = mais aderência</span></div>
+          <p className="cv-note">{data.collected - rows.length > 0 ? `Os outros ${(data.collected - rows.length).toLocaleString("pt-BR")} editais coletados têm 0% de aderência e não entram no gráfico.` : ""}</p>
         </div>
-        <div className="home-right">
-          <div className="home-cap"><span>Alta aderência · {HIGH}% ou mais</span><span className="home-count"><b>{list.length}</b> {list.length === 1 ? "edital" : "editais"}{segment ? ` · ${segmentName(segment)}` : ""}{segment && <button type="button" className="button button-small" onClick={() => setSegment(null)}>Todos os segmentos</button>}</span></div>
-          {list.length ? <div className="hi-list">{list.map((row) => { const left = daysLeft(row.data_encerramento); return <Link href={`/oportunidades/${row.id}`} className="hi-row" key={row.id} style={{ "--segment-color": segmentColor(row.segmento_principal_id) } as React.CSSProperties}>
-            <span className="hi-stripe"/>
-            <span className="hi-main"><strong>{row.objeto}</strong><small><b className="hi-tag">{segmentName(row.segmento_principal_id)}</b>{row.orgao}{row.municipio ? ` · ${row.municipio}/${row.uf}` : ` · ${row.uf}`}</small></span>
-            <span className="hi-fit"><span>Aderência <b>{row.aderencia_percentual}%</b></span><i><b style={{ width: `${row.aderencia_percentual}%` }}/></i></span>
-            <span className={`hi-due ${left != null && left <= 3 ? "urgent" : ""}`}><b>{left == null ? "—" : left <= 0 ? "hoje" : `D+${left}`}</b><small>{fmtDate(row.data_encerramento)}</small></span>
-          </Link>; })}</div> : <div className="hi-empty"><strong>Nenhuma licitação com {HIGH}% ou mais{segment ? " neste segmento" : ""}.</strong><span>{rows.length ? `Na base atual o maior valor é ${maxFit}%.` : "A base ainda não tem editais com aderência."} Novas coletas atualizam esta lista.</span></div>}
-          <div className="home-go"><Link href="/oportunidades" className="button">Ver a lista geral em Oportunidades <ArrowRight size={13}/></Link></div>
+        <div className="hright" id="relCard">
+          <div className="hcap"><span>Alta aderência · 80% ou mais</span><span className="hsum2"><span><b>{list.length}</b> {list.length === 1 ? "edital" : "editais"}{seg ? ` · ${catOf(seg)?.nome}` : ""}</span>{seg && <button className="btn small" type="button" onClick={() => setSeg(null)}>Todos os segmentos</button>}</span></div>
+          <div className="rel">{list.length ? list.map((row) => { const c = catOf(row.segmento_principal_id); const d = days(row.data_encerramento);
+            return <Link className="rr" key={row.id} href={`/oportunidades/${row.id}`} style={{ ...cv(row.segmento_principal_id), color: "inherit", textDecoration: "none" }}>
+              <span className="stripe"/>
+              <div style={{ minWidth: 0 }}><h3>{row.objeto}</h3><div className="m">{c && <span className="tag" style={cv(c.id)}>{c.nome}</span>}<span>{row.orgao}</span><span>{row.municipio}</span></div></div>
+              <div className="ad"><span>Aderência <b>{row.aderencia_percentual}%</b></span><div className="tr"><span style={{ width: `${row.aderencia_percentual}%` }}/></div></div>
+              <span className="uf">{row.uf}</span>
+              <span className={`due ${d != null && d <= 3 ? "hot" : ""}`}>{due(row.data_encerramento)}<br/><small>{fmtD(row.data_encerramento)}</small></span>
+            </Link>; }) : <div className="hempty"><b>Nenhuma licitação com 80% ou mais{seg ? " neste segmento" : ""}.</b><span>{rows.length ? `Na base atual o maior valor é ${maxFit}%.` : "A base ainda não tem editais com aderência."} Novas coletas atualizam esta lista.</span></div>}</div>
+          <div className="hgo"><Link className="btn" href="/oportunidades">Ver a lista geral em Oportunidades &rarr;</Link></div>
         </div>
       </div>
-    </section>}
-  </div>;
+    </div>}
+  </section>;
 }
