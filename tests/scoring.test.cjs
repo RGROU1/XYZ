@@ -27,7 +27,7 @@ test('normaliza acentos, caixa e pontuação', () => {
   assert.equal(result.segmentId,'dispensarios');
 });
 test('termos genéricos isolados não recebem alta aderência', () => {
-  assert.ok(scoreOpportunity('Etiquetas RFID para biblioteca',[term('RFID')],segments).score<=25);
+  assert.ok(scoreOpportunity('Etiquetas RFID para biblioteca',[{...term('RFID'),tipo:'contexto'}],segments).score<=25);
 });
 test('siglas respeitam limites das palavras', () => {
   assert.equal(scoreOpportunity('Arquivo rssfeed do sistema',[term('RSS')],segments).score,0);
@@ -41,19 +41,32 @@ test('duplicatas e expressões contidas não inflam o score', () => {
 
 test('menção à área de resíduos não comprova equipamento de tratamento', () => {
   const result=scoreOpportunity('Aquisição de freezer para resíduos de serviços de saúde',
-    [{termo:'resíduos de serviços de saúde',peso:1,grupo_vocabulario_id:'rss'}],
+    [{termo:'resíduos de serviços de saúde',peso:1,grupo_vocabulario_id:'rss',tipo:'contexto'}],
     [{id:'rss',nome:'RSS Ambiental',grupo_vocabulario_id:'rss'}]);
   assert.ok(result.score<30);
 });
 test('equipamento de tratamento recebe evidência específica', () => {
   const result=scoreOpportunity('Aquisição de autoclave a vapor para tratamento de resíduos hospitalares',
-    [{termo:'autoclave a vapor',peso:1,grupo_vocabulario_id:'rss'}],
+    [{termo:'autoclave a vapor',peso:1,grupo_vocabulario_id:'rss',tipo:'ancora'}],
     [{id:'rss',nome:'RSS Ambiental',grupo_vocabulario_id:'rss'}]);
   assert.ok(result.score>=30);
 });
 test('serviço de refeições não equivale à compra de equipamentos de cozinha', () => {
   const result=scoreOpportunity('Serviço de nutrição hospitalar e fornecimento de refeições',
-    [{termo:'nutrição hospitalar',peso:1,grupo_vocabulario_id:'cozinha'}],
+    [{termo:'nutrição hospitalar',peso:1,grupo_vocabulario_id:'cozinha',tipo:'contexto'},{termo:'fornecimento de refeições',peso:1,grupo_vocabulario_id:'cozinha',tipo:'exclusao'}],
     [{id:'cozinha',nome:'Cozinha Hospitalar',grupo_vocabulario_id:'cozinha'}]);
   assert.ok(result.score<30);
+});
+
+test('termo de exclusão zera o segmento mesmo com âncora', () => {
+  const r=scoreOpportunity('Dispensário eletrônico e dispensador de sabonete',[term('dispensário eletrônico'),{...term('dispensador de sabonete'),tipo:'exclusao'}],segments);
+  assert.equal(r.score,0);
+});
+test('contexto sozinho fica no teto de 25%', () => {
+  const r=scoreOpportunity('Armário inteligente com dispensação unitária e controle unitário de medicamentos',[{...term('armário inteligente'),tipo:'contexto'},{...term('dispensação unitária'),tipo:'contexto'},{...term('controle unitário de medicamentos'),tipo:'contexto'}],segments);
+  assert.equal(r.score,25);
+});
+test('duas âncoras longas chegam a 80%', () => {
+  const r=scoreOpportunity('Dispensário eletrônico de medicamentos com armazenamento automatizado de medicamentos',[term('dispensário eletrônico de medicamentos'),term('armazenamento automatizado de medicamentos')],segments);
+  assert.equal(r.score,80);
 });

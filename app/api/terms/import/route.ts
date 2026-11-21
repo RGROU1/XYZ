@@ -8,7 +8,7 @@ import { rejectCrossSiteMutation } from "@/lib/server/http";
 
 export const runtime = "nodejs";
 const MAX_FILE_SIZE = 8 * 1024 * 1024;
-const GROUPS: string[] = Array.from(new Set(SEGMENTS.map((segment) => segment.id === "insumos" || segment.id === "unitarizadora" ? "insumos_unitarizadora" : segment.id)));
+const GROUPS: string[] = SEGMENTS.map((segment) => segment.id);
 
 function extractTerms(rows: unknown[][]) {
   if (!rows.length) return [];

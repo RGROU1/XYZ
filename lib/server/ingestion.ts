@@ -3,25 +3,34 @@ import { scoreBySegment, parsePncpDate, pncpDate, regionForUf, safeNumber } from
 
 const PNCP_OPEN_API = "https://pncp.gov.br/api/consulta/v1/contratacoes/proposta";
 const PAGE_SIZE = 50;
-const SEARCH_HORIZON_DAYS = 90;
-const MAX_PAGES_PER_SYNC = 10;
+/** Janela de encerramento: a coleta roda todo dia, então 15 dias bastam para não perder editais. */
+export const SEARCH_HORIZON_DAYS = 15;
+/**
+ * Modalidades consultadas (códigos do PNCP): 6 Pregão eletrônico, 8 Dispensa, 4 Concorrência eletrônica,
+ * 7 Pregão presencial, 5 Concorrência presencial. Credenciamento (12) fica de fora: na base de 21/11/2026
+ * eram 483 de 957 editais, quase sempre serviços.
+ */
+export const MODALITIES = [6, 8, 4, 7, 5] as const;
+const PARALLEL_PAGES = 4;
+const FETCH_BUDGET_MS = 230000;
 
 type PncpRow = Record<string, any>;
 type TermRow = { termo: string; peso: number; grupo_vocabulario_id: string; ativo: boolean };
 type SegmentRow = { id: string; nome: string; grupo_vocabulario_id: string };
 
-async function fetchPncpPage(page: number, dateFinal: string) {
+async function fetchPncpPage(page: number, dateFinal: string, modality: number) {
   const url = new URL(PNCP_OPEN_API);
   url.searchParams.set("dataFinal", dateFinal);
+  url.searchParams.set("codigoModalidadeContratacao", String(modality));
   url.searchParams.set("pagina", String(page));
   url.searchParams.set("tamanhoPagina", String(PAGE_SIZE));
   let lastError: unknown;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       const response = await fetch(url, { headers: { accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(15000) });
       if (response.status === 204) return { data: [] as PncpRow[], totalPages: page, status: 204 };
-      if ((response.status === 429 || response.status >= 500) && attempt < 1) {
-        await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 700));
+      if ((response.status === 429 || response.status >= 500) && attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1500));
         continue;
       }
       if (!response.ok) throw new Error(`PNCP retornou HTTP ${response.status}.`);
@@ -30,7 +39,7 @@ async function fetchPncpPage(page: number, dateFinal: string) {
       return { data: body.data as PncpRow[], totalPages: Number(body.totalPaginas || page), status: response.status };
     } catch (error) {
       lastError = error;
-      if (attempt < 1) await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 700));
+      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1500));
     }
   }
   throw lastError instanceof Error ? lastError : new Error("Falha ao consultar o PNCP.");
@@ -71,6 +80,7 @@ function toRow(item: PncpRow, scores: ReturnType<typeof scoreBySegment>, connect
     sinal_em_anexo: false,
     termos_encontrados: bestTerms,
     evidencias_json: bestTerms.map((term) => ({ termo: term, fonte: "objeto da contratação no PNCP", trecho: excerpt })),
+    modalidade: item.modalidadeNome ? String(item.modalidadeNome) : null,
     fonte_json: item,
   };
 }
@@ -80,7 +90,7 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
   const started = new Date().toISOString();
   const { data: connector, error: connectorError } = await db.from("conectores_fonte").select("id,total_coletado,config_json").eq("codigo", "pncp").maybeSingle();
   if (connectorError || !connector) throw new Error("O conector PNCP não está registrado. Execute primeiro supabase/schema.sql.");
-  const { data: termRows, error: termError } = await db.from("mapa_termos").select("termo,peso,grupo_vocabulario_id,ativo").eq("ativo", true);
+  const { data: termRows, error: termError } = await db.from("mapa_termos").select("termo,peso,grupo_vocabulario_id,ativo,tipo").eq("ativo", true);
   if (termError) throw new Error("Não foi possível ler o mapa de termos do Supabase.");
   const { data: segmentRows, error: segmentError } = await db.from("segmentos").select("id,nome,grupo_vocabulario_id");
   if (segmentError || !segmentRows?.length) throw new Error("Não foi possível ler os segmentos do Supabase.");
@@ -96,28 +106,40 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
     const dateFinal = pncpDate(horizon);
     const config = connector.config_json ?? {};
     const scanDay = new Date().toISOString().slice(0, 10);
-    const firstPage = await fetchPncpPage(1, dateFinal);
-    const totalPages = Math.max(1, firstPage.totalPages);
-    const previousPage = config.scan_day === scanDay && config.scan_direction === "desc" && !config.scan_complete
-      ? Number(config.next_page) : totalPages;
-    const startPage = Number.isSafeInteger(previousPage) && previousPage > 0
-      ? Math.min(previousPage, totalPages) : totalPages;
-    const fetchDeadline = Date.now() + 110000;
-    let nextPage = startPage;
-    let scanComplete = false;
+    // Cursor por modalidade: cada rodada continua de onde a anterior parou; num novo dia, recomeça.
+    const sameDay = config.scan_day === scanDay && config.horizon_days === SEARCH_HORIZON_DAYS && config.cursors;
+    const cursors: Record<string, { next: number; total: number; done: boolean }> = sameDay ? { ...config.cursors } : {};
+    const fetchDeadline = Date.now() + FETCH_BUDGET_MS;
     const collected: PncpRow[] = [];
-    // PNCP lists oldest publications first. Start at the last page to prioritize new notices.
-    for (let page = startPage; page > Math.max(0, startPage - MAX_PAGES_PER_SYNC); page -= 1) {
+    let pagesRead = 0;
+    for (const modality of MODALITIES) {
+      const key = String(modality);
+      if (cursors[key]?.done) continue;
       if (Date.now() >= fetchDeadline) break;
-      const result = page === 1 ? firstPage : await fetchPncpPage(page, dateFinal);
-      collected.push(...result.data);
-      nextPage = page - 1;
-      if (page === 1) {
-        scanComplete = true;
-        nextPage = 1;
-        break;
+      let cursor = cursors[key];
+      if (!cursor) {
+        const first = await fetchPncpPage(1, dateFinal, modality);
+        pagesRead += 1;
+        const total = Math.max(1, first.totalPages);
+        if (total === 1) {
+          collected.push(...first.data);
+          cursors[key] = { next: 0, total, done: true };
+          continue;
+        }
+        cursor = { next: total, total, done: false };
       }
+      // O PNCP lista as publicações mais antigas primeiro; a leitura começa pela última página para priorizar as novas.
+      while (cursor.next >= 1 && Date.now() < fetchDeadline) {
+        const pages = Array.from({ length: Math.min(PARALLEL_PAGES, cursor.next) }, (_, i) => cursor!.next - i);
+        const results = await Promise.all(pages.map((page) => fetchPncpPage(page, dateFinal, modality)));
+        for (const result of results) collected.push(...result.data);
+        pagesRead += pages.length;
+        cursor.next -= pages.length;
+      }
+      cursor.done = cursor.next < 1;
+      cursors[key] = cursor;
     }
+    const scanComplete = MODALITIES.every((modality) => cursors[String(modality)]?.done);
     received = collected.length;
 
     const now = Date.now();
@@ -171,9 +193,9 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
     }
 
     const finished = new Date().toISOString();
-    await db.from("conectores_fonte").update({ status: "conectado", ativo: true, ultima_sincronizacao: finished, total_coletado: Number(connector.total_coletado || 0) + newCount, ultima_mensagem: null, config_json: { ...config, scan_day: scanDay, next_page: nextPage, horizon_days: SEARCH_HORIZON_DAYS, scan_complete: scanComplete, scan_direction: "desc" } }).eq("id", connector.id);
-    await db.from("sync_runs").update({ status: "concluida", itens_recebidos: received, itens_novos: newCount, concluida_em: finished, mensagem: `${received} retornados; ${newCount} novos ou atualizados. Páginas a partir de ${startPage}; próxima ${nextPage}. Encerramento até ${dateFinal}.` }).eq("id", run.id);
-    return { runId: run.id, received, newCount, saved: rows.length, pagesLimit: MAX_PAGES_PER_SYNC, finishedAt: finished, nextPage, scanComplete };
+    await db.from("conectores_fonte").update({ status: "conectado", ativo: true, ultima_sincronizacao: finished, total_coletado: Number(connector.total_coletado || 0) + newCount, ultima_mensagem: null, config_json: { scan_day: scanDay, horizon_days: SEARCH_HORIZON_DAYS, modalities: MODALITIES, cursors, scan_complete: scanComplete } }).eq("id", connector.id);
+    await db.from("sync_runs").update({ status: "concluida", itens_recebidos: received, itens_novos: newCount, concluida_em: finished, mensagem: `${received} retornados em ${pagesRead} páginas; ${newCount} novos. ${scanComplete ? "Varredura do dia concluída" : "Varredura do dia continua na próxima rodada"}. Encerramento até ${dateFinal}.` }).eq("id", run.id);
+    return { runId: run.id, received, newCount, saved: rows.length, pagesRead, finishedAt: finished, scanComplete };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Falha inesperada na sincronização PNCP.";
     const finished = new Date().toISOString();

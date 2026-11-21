@@ -114,7 +114,7 @@ export async function processOpportunityDocuments(licitacaoId: string) {
   const attachments: Array<Record<string, any>> = Array.isArray(body) ? body : Array.isArray(body.data) ? body.data : [];
   if (!attachments.length) return { found: 0, processed: 0, skipped: 0, pages: 0 };
 
-  const { data: terms, error: termsError } = await db.from("mapa_termos").select("termo,peso,grupo_vocabulario_id,ativo").eq("ativo", true);
+  const { data: terms, error: termsError } = await db.from("mapa_termos").select("termo,peso,grupo_vocabulario_id,ativo,tipo").eq("ativo", true);
   const { data: segments, error: segmentsError } = await db.from("segmentos").select("id,nome,grupo_vocabulario_id");
   if (termsError || segmentsError || !segments) throw new Error("Não foi possível carregar o vocabulário para destacar evidências.");
   const { data: bucket } = await db.storage.getBucket("licitacoes");

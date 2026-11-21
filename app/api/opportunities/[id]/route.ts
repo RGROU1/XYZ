@@ -30,8 +30,10 @@ export async function PATCH(request: NextRequest, { params }: Context) {
   const body = await request.json().catch(() => ({}));
   const allowed = ["nova", "em_analise", "aprovada", "descartada"];
   if (!allowed.includes(body.status)) return NextResponse.json({ error: "Status de triagem inválido." }, { status: 400 });
+  const reason = typeof body.motivo === "string" ? body.motivo.trim().slice(0, 300) : "";
+  if (body.status === "descartada" && !reason) return NextResponse.json({ error: "Informe o motivo do descarte." }, { status: 400 });
   try {
-    const { data, error } = await getSupabaseAdmin().from("licitacoes").update({ status_triagem: body.status }).eq("id", id).select("id,status_triagem").maybeSingle();
+    const { data, error } = await getSupabaseAdmin().from("licitacoes").update({ status_triagem: body.status, motivo_descarte: body.status === "descartada" ? reason : null, triagem_atualizada_em: new Date().toISOString() }).eq("id", id).select("id,status_triagem,motivo_descarte,triagem_atualizada_em").maybeSingle();
     if (error || !data) return NextResponse.json({ error: "Não foi possível atualizar o status." }, { status: error ? 503 : 404 });
     return NextResponse.json({ ok: true, data });
   } catch {
