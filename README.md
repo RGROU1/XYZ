@@ -26,7 +26,7 @@ O painel é público, sem login. As chaves ficam só no servidor.
 | Oportunidades | Lista geral dos editais coletados, da maior para a menor aderência, com filtros de texto, região, UF, segmento, status e prazo |
 | Triagem | Quadro com quatro colunas (Novas, Em análise, Aprovadas, Descartadas). Arraste o edital ou use "Mover para"; o descarte pede motivo |
 | Detalhe do edital | Dados do PNCP, triagem (nova, em análise, aprovada, descartada com motivo), arquivos publicados e o PDF original página por página, com marcações e busca de termos |
-| Mapa de termos | Cadastro, importação e ativação do vocabulário por segmento |
+| Mapa de termos | Cadastro, importação e ativação do vocabulário por segmento. O botão **Recalcular aderência** aplica o vocabulário atual a todos os editais já coletados |
 | Conectores | Estado do PNCP, do banco e da IA, histórico de coletas e coleta manual |
 | Settings | Links de acesso para a TI (GitHub, Supabase, Vercel) e a Metodologia do Radar |
 
@@ -111,6 +111,8 @@ Cada segmento tem três tipos de termo:
 - **Exclusão**: zera o segmento (por exemplo, serviços que não são da SisnacMed).
 
 A aderência é um índice de 0 a 100 calculado sobre o objeto da compra e a informação complementar publicados no PNCP: `100 × (1 − e^(−E/3))`, em que E soma a especificidade dos termos encontrados. Não é probabilidade de vitória nem comprovação técnica. A regra está em `lib/server/scoring.ts`, com testes em `tests/scoring.test.cjs`.
+
+Cada coleta (manual ou agendada) termina recalculando a aderência de toda a base com o vocabulário ativo. Depois de mudar termos, use **Recalcular aderência** no Mapa de termos para ver o efeito na hora.
 
 A coleta busca editais com proposta aberta e encerramento nos próximos 15 dias, continuando de onde parou a cada rodada.
 

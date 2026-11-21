@@ -819,3 +819,5 @@ a{color:inherit}
 .ev-btn{all:unset;cursor:pointer;display:block}.ev-btn:hover .ev{border-left-color:var(--fg)}
 .hits{display:grid;gap:6px}
 .ask-ai{padding:0 18px 14px}.ask-ai summary{cursor:pointer;font-size:13px;font-weight:700;padding:6px 0}
+
+.nt-hact{display:flex;align-items:center;gap:10px;align-self:start}
