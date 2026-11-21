@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { getSupabaseAdmin } from "@/lib/server/supabase";
 import { scoreBySegment } from "@/lib/server/scoring";
 
@@ -8,15 +9,47 @@ type Stored = { id: string; objeto: string | null; aderencia_percentual: number 
  * A coleta só pontua o que ela traz; sem este passo, editais já gravados ficam com a nota do vocabulário antigo.
  * O texto pontuado é o mesmo da coleta: objeto + informação complementar, gravados em licitacoes.objeto.
  */
-export async function rescoreAll() {
+type TermRow = { id: string; termo: string; peso: number; grupo_vocabulario_id: string; tipo: string | null; ativo: boolean };
+type SegmentRow = { id: string; nome: string; grupo_vocabulario_id: string };
+
+/** Assinatura do vocabulário: muda sempre que um termo é criado, editado, ligado, desligado ou apagado (no site ou direto no Supabase). */
+function signature(terms: TermRow[], segments: SegmentRow[]) {
+  const lines = [...terms.map((t) => `${t.id}|${t.grupo_vocabulario_id}|${t.termo}|${t.peso}|${t.tipo ?? ""}|${t.ativo}`).sort(), ...segments.map((s) => `seg|${s.id}|${s.grupo_vocabulario_id}`).sort()];
+  return createHash("sha1").update(lines.join("\n")).digest("hex");
+}
+
+async function loadVocabulary() {
   const db = getSupabaseAdmin();
-  const [{ data: terms, error: termError }, { data: segments, error: segmentError }] = await Promise.all([
-    db.from("mapa_termos").select("termo,peso,grupo_vocabulario_id,tipo").eq("ativo", true),
+  const [{ data: all, error: termError }, { data: segments, error: segmentError }] = await Promise.all([
+    db.from("mapa_termos").select("id,termo,peso,grupo_vocabulario_id,tipo,ativo"),
     db.from("segmentos").select("id,nome,grupo_vocabulario_id"),
   ]);
   if (termError) throw new Error("Não foi possível ler o mapa de termos.");
   if (segmentError || !segments?.length) throw new Error("Não foi possível ler os segmentos.");
+  return { all: (all ?? []) as TermRow[], segments: segments as SegmentRow[] };
+}
 
+async function readConnector() {
+  const { data } = await getSupabaseAdmin().from("conectores_fonte").select("id,config_json").eq("codigo", "pncp").maybeSingle();
+  return data as { id: string; config_json: Record<string, unknown> | null } | null;
+}
+
+/**
+ * Confere se o Mapa de termos mudou desde o último recálculo (inclusive edições feitas direto na tabela do Supabase)
+ * e, se mudou, recalcula a aderência da base. Sem mudança, custa duas leituras pequenas.
+ */
+export async function rescoreIfVocabularyChanged() {
+  const vocab = await loadVocabulary();
+  const connector = await readConnector();
+  if (connector?.config_json?.vocabulario_assinatura === signature(vocab.all, vocab.segments)) return null;
+  return rescoreAll(vocab);
+}
+
+export async function rescoreAll(preloaded?: { all: TermRow[]; segments: SegmentRow[] }) {
+  const db = getSupabaseAdmin();
+  const vocab = preloaded ?? await loadVocabulary();
+  const terms = vocab.all.filter((term) => term.ativo);
+  const segments = vocab.segments;
   const rows: Stored[] = [];
   for (let offset = 0; offset < 50000; offset += 1000) {
     const { data, error } = await db.from("licitacoes").select("id,objeto,aderencia_percentual,segmento_principal_id,termos_encontrados").order("id").range(offset, offset + 999);
@@ -29,7 +62,7 @@ export async function rescoreAll() {
   let withScore = 0;
   for (const row of rows) {
     const text = row.objeto ?? "";
-    const scores = scoreBySegment(text, terms ?? [], segments);
+    const scores = scoreBySegment(text, terms, segments);
     const primary = scores[0];
     const score = primary?.score ?? 0;
     if (score > 0) withScore += 1;
@@ -59,8 +92,10 @@ export async function rescoreAll() {
   }
   const mappings = changed.flatMap((item) => item.segments.map((entry) => ({ licitacao_id: item.id, ...entry })));
   for (let offset = 0; offset < mappings.length; offset += 300) {
-    const { error } = await db.from("licitacao_segmentos").insert(mappings.slice(offset, offset + 300));
+    const { error } = await db.from("licitacao_segmentos").upsert(mappings.slice(offset, offset + 300), { onConflict: "licitacao_id,segmento_id" });
     if (error) throw new Error(`Erro ao gravar a classificação por segmento: ${error.message}`);
   }
-  return { total: rows.length, updated: changed.length, withScore, terms: terms?.length ?? 0 };
+  const connector = await readConnector();
+  if (connector) await db.from("conectores_fonte").update({ config_json: { ...(connector.config_json ?? {}), vocabulario_assinatura: signature(vocab.all, segments), vocabulario_recalculado_em: new Date().toISOString() } }).eq("id", connector.id);
+  return { total: rows.length, updated: changed.length, withScore, terms: terms.length };
 }

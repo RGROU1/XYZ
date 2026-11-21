@@ -217,7 +217,7 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
     }
 
     const finished = new Date().toISOString();
-    await db.from("conectores_fonte").update({ status: "conectado", ativo: true, ultima_sincronizacao: finished, total_coletado: Number(connector.total_coletado || 0) + newCount, ultima_mensagem: null, config_json: { scan_day: scanDay, horizon_days: SEARCH_HORIZON_DAYS, modalities: MODALITIES, cursors, scan_complete: scanComplete } }).eq("id", connector.id);
+    await db.from("conectores_fonte").update({ status: "conectado", ativo: true, ultima_sincronizacao: finished, total_coletado: Number(connector.total_coletado || 0) + newCount, ultima_mensagem: null, config_json: { ...config, scan_day: scanDay, horizon_days: SEARCH_HORIZON_DAYS, modalities: MODALITIES, cursors, scan_complete: scanComplete } }).eq("id", connector.id);
     await db.from("sync_runs").update({ status: "concluida", itens_recebidos: received, itens_novos: newCount, concluida_em: finished, mensagem: `${received} retornados em ${pagesRead} páginas; ${newCount} novos. ${rateLimited ? "PNCP limitou as consultas; a varredura continua na próxima rodada" : scanComplete ? "Varredura do dia concluída" : "Varredura do dia continua na próxima rodada"}. Encerramento até ${dateFinal}.` }).eq("id", run.id);
     return { runId: run.id, received, newCount, saved: rows.length, pagesRead, finishedAt: finished, scanComplete };
   } catch (error) {

@@ -829,6 +829,7 @@ a{color:inherit}
 .dx-page mark.dx-search{background:rgba(224,168,74,.35);outline-color:var(--warn)}
 .dx-page .dx-flash{background:rgba(179,65,58,.12);transition:background .3s}
 @media (max-width:760px){.dx-page{padding:20px 16px}}
+.nt-live{margin:0;font-size:12px;color:var(--muted)}
 
 /* Calendário por estado (Home): estado × dia, laranja, seleção com contorno laranja */
 .ucal{margin-top:16px;--ag:var(--warn)}
