@@ -13,7 +13,7 @@ export type Dashboard = {
   connector: { status: string; ultima_sincronizacao: string | null; total_coletado: number } | null;
 };
 
-type Ctx = { data: Dashboard | null; error: string; loading: boolean; reload: () => Promise<void>; patchRow: (id: string, patch: Partial<Row>) => void };
+type Ctx = { data: Dashboard | null; error: string; loading: boolean; reload: (silent?: boolean) => Promise<void>; patchRow: (id: string, patch: Partial<Row>) => void };
 const RadarContext = createContext<Ctx>({ data: null, error: "", loading: true, reload: async () => {}, patchRow: () => {} });
 
 /** Carrega uma vez os dados compartilhados (barra lateral, Visão geral, Triagem, filtros). */
@@ -21,17 +21,24 @@ export function RadarProvider({ children }: { children: React.ReactNode }) {
   const [data, setData] = useState<Dashboard | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const reload = useCallback(async () => {
-    setLoading(true); setError("");
+  const reload = useCallback(async (silent = false) => {
+    if (!silent) { setLoading(true); setError(""); }
     try {
       const response = await fetch("/api/dashboard", { cache: "no-store" });
       const body = await response.json().catch(() => ({}));
       if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`);
       setData(body as Dashboard);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Erro ao consultar o banco."); }
-    finally { setLoading(false); }
+    } catch (cause) { if (!silent) setError(cause instanceof Error ? cause.message : "Erro ao consultar o banco."); }
+    finally { if (!silent) setLoading(false); }
   }, []);
   useEffect(() => { void reload(); }, [reload]);
+  // Mantém o painel em dia com o banco: ao voltar para a aba e a cada minuto com a aba aberta.
+  useEffect(() => {
+    const tick = () => { if (document.visibilityState === "visible") void reload(true); };
+    const timer = setInterval(tick, 60000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", tick); };
+  }, [reload]);
   const patchRow = useCallback((id: string, patch: Partial<Row>) => setData((current) => current && { ...current, rows: current.rows.map((row) => row.id === id ? { ...row, ...patch } : row) }), []);
   return <RadarContext.Provider value={{ data, error, loading, reload, patchRow }}>{children}</RadarContext.Provider>;
 }
