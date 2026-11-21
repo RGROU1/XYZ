@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { CATS, Err, PRIO, catOf, cv, days, due, fmtD, useRadar } from "@/lib/client/radar";
+import { CATS, Err, PRIO, catOf, cv, days, due, fmtD, isoBR, todayISO, useRadar } from "@/lib/client/radar";
 
 const ALTA = 50;
 const BANDS = [
@@ -12,6 +12,55 @@ const BANDS = [
   { k: "lo", l: "1% a 49%", a: 1, b: ALTA - 1 },
 ] as const;
 const today = new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Sao_Paulo" }).format(new Date());
+
+const addD = (iso: string, n: number) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const fmtDay = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "UTC" }).replace(".", "");
+type CalRow = { id: string; uf: string | null; objeto: string; orgao: string; municipio: string | null; data_encerramento: string; aderencia_percentual: number; segmento_principal_id: string | null };
+const SPANS = [7, 15, 30];
+const MINS: Array<[number, string]> = [[PRIO, "80% ou mais"], [50, "50% ou mais"], [1, "Qualquer aderência"]];
+
+/**
+ * Calendário por estado: cada linha é um estado, cada coluna um dia, e a célula conta os editais
+ * com a aderência escolhida (80% ou mais por padrão) que encerram naquele dia naquele estado.
+ */
+function UfCalendar({ rows }: { rows: CalRow[] }) {
+  const router = useRouter();
+  const t0 = todayISO();
+  const [span, setSpan] = useState(15);
+  const [min, setMin] = useState(PRIO);
+  const [sel, setSel] = useState<{ uf: string | null; day: string | null } | null>(null);
+  const days = Array.from({ length: span }, (_, i) => addD(t0, i));
+  const last = days[days.length - 1];
+  const inWin = rows.filter((row) => row.aderencia_percentual >= min && row.uf).map((row) => ({ ...row, day: isoBR(row.data_encerramento) })).filter((row) => row.day >= t0 && row.day <= last);
+  const grid = new Map<string, number>(); const byUf = new Map<string, number>(); const byDay = new Map<string, number>();
+  inWin.forEach((row) => { const k = `${row.uf}|${row.day}`; grid.set(k, (grid.get(k) ?? 0) + 1); byUf.set(row.uf!, (byUf.get(row.uf!) ?? 0) + 1); byDay.set(row.day, (byDay.get(row.day) ?? 0) + 1); });
+  const ufs = [...byUf.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([uf]) => uf);
+  const peak = Math.max(1, ...grid.values());
+  const level = (n: number) => (!n ? 0 : Math.min(4, Math.ceil((n / peak) * 4)));
+  const picked = inWin.filter((row) => sel && (!sel.uf || row.uf === sel.uf) && (!sel.day || row.day === sel.day)).sort((a, b) => b.aderencia_percentual - a.aderencia_percentual);
+  const best = rows.reduce((m, row) => Math.max(m, row.aderencia_percentual), 0);
+  const label = sel ? [sel.uf, sel.day ? fmtDay(sel.day) : null].filter(Boolean).join(" · ") : "";
+  const toOpps = () => { const q = new URLSearchParams({ minScore: String(min) }); if (sel?.uf) q.set("ufs", sel.uf); q.set("from", sel?.day ?? t0); q.set("to", sel?.day ?? last); router.push(`/oportunidades?${q}`); };
+  return <div className="card ucal">
+    <div className="card-h"><div><h2>Calendário por estado</h2><small>Editais com {MINS.find((m) => m[0] === min)?.[1].toLowerCase()} de aderência que encerram em cada dia, por estado. Clique numa célula, num estado ou num dia.</small></div>
+      <div className="uc-ctl">
+        <div className="modes" role="group" aria-label="Período">{SPANS.map((n) => <button key={n} type="button" aria-pressed={span === n} onClick={() => { setSpan(n); setSel(null); }}>{n} dias</button>)}</div>
+        <select className="select" aria-label="Aderência mínima" value={min} onChange={(e) => { setMin(Number(e.target.value)); setSel(null); }}>{MINS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+      </div></div>
+    {!ufs.length ? <div className="hempty" style={{ margin: 18 }}><b>Nenhum edital com {MINS.find((m) => m[0] === min)?.[1].toLowerCase()} encerra nos próximos {span} dias.</b><span>{best ? `Na base atual a maior aderência é ${best}%.` : "A base ainda não tem editais com aderência."}{min > 1 ? " Troque o filtro de aderência acima para ver os demais." : ""}</span></div> :
+    <div className="uc-wrap"><table className="uc" role="grid">
+      <thead><tr><th className="uc-c"><button type="button" className={!sel ? "on" : ""} onClick={() => setSel(null)}>UF</button></th>{days.map((d) => { const wd = new Date(`${d}T12:00:00Z`).getUTCDay(); return <th key={d} className={`${d === t0 ? "today" : ""} ${wd === 0 || wd === 6 ? "we" : ""}`}><button type="button" className={sel && !sel.uf && sel.day === d ? "on" : ""} onClick={() => setSel({ uf: null, day: d })} title={`${fmtDay(d)}: ${byDay.get(d) ?? 0} editais`}><small>{"DSTQQSS"[wd]}</small>{d.slice(8, 10)}</button></th>; })}<th className="uc-t">Total</th></tr></thead>
+      <tbody>{ufs.map((uf) => <tr key={uf}><th className="uc-c"><button type="button" className={sel && sel.uf === uf && !sel.day ? "on" : ""} onClick={() => setSel({ uf, day: null })}>{uf}</button></th>
+        {days.map((d) => { const n = grid.get(`${uf}|${d}`) ?? 0; const on = sel && sel.uf === uf && sel.day === d; const lit = sel && ((sel.uf === uf && !sel.day) || (!sel.uf && sel.day === d));
+          return <td key={d}>{n ? <button type="button" className={`uc-x ${on ? "on" : ""} ${lit ? "lit" : ""}`} data-l={level(n)} title={`${uf}, ${fmtDay(d)}: ${n} ${n === 1 ? "edital" : "editais"}`} aria-label={`${uf}, ${fmtDay(d)}: ${n} editais`} onClick={() => setSel(on ? null : { uf, day: d })}>{n}</button> : <span className={`uc-x ${lit ? "lit" : ""}`}/>}</td>; })}
+        <td className="uc-t">{byUf.get(uf)}</td></tr>)}</tbody>
+      <tfoot><tr><th className="uc-c">Total</th>{days.map((d) => <td key={d} className="uc-t">{byDay.get(d) || ""}</td>)}<td className="uc-t"><b>{inWin.length}</b></td></tr></tfoot>
+    </table></div>}
+    {ufs.length > 0 && <div className="ag-f"><div className="sum">{sel ? <><b>{label}</b> · {picked.length} {picked.length === 1 ? "edital" : "editais"}</> : <><b>{inWin.length}</b> editais em {ufs.length} {ufs.length === 1 ? "estado" : "estados"} nos próximos {span} dias</>}</div>
+      <button className="btn primary" type="button" onClick={toOpps}>Ver em Oportunidades &rarr;</button></div>}
+    {sel && picked.length > 0 && <div className="uc-list">{picked.slice(0, 8).map((row) => <Link key={row.id} href={`/oportunidades/${row.id}`} className="uc-it" style={cv(row.segmento_principal_id)}><span className="stripe"/><span className="uc-o">{row.objeto}</span><small>{row.orgao} · {row.municipio}/{row.uf} · encerra {fmtDay(row.day)}</small><b>{row.aderencia_percentual}%</b></Link>)}{picked.length > 8 && <small className="uc-more">e mais {picked.length - 8} em Oportunidades</small>}</div>}
+  </div>;
+}
 
 export default function HomePage() {
   const router = useRouter();
@@ -87,5 +136,6 @@ export default function HomePage() {
         </div>
       </div>
     </div>}
+    {data && !error && <UfCalendar rows={rows as CalRow[]}/>}
   </section>;
 }
