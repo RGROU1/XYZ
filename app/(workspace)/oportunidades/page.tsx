@@ -54,6 +54,8 @@ function OppsInner() {
     const p = new URLSearchParams(window.location.search);
     const s = (p.get("segments") || "").split(",").filter((v) => CATS.some((c) => c.id === v)); setSel(s);
     if (p.has("minScore")) { const n = Number(p.get("minScore")); if (Number.isInteger(n) && n >= 0 && n <= 100) { setMinScore(n); setOnlyFit(n > 0); } }
+    const from = p.get("from"), to = p.get("to"), isDay = (v: string | null) => Boolean(v && /^\d{4}-\d{2}-\d{2}$/.test(v));
+    if (isDay(from) && isDay(to) && from! <= to!) setPer({ from: from!, to: to! });
     setReady(true);
   }, []);
   // a barra lateral muda os parâmetros da URL sem remontar a página

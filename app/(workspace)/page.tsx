@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { CATS, Err, PRIO, catOf, cv, days, due, fmtD, useRadar } from "@/lib/client/radar";
+import { CATS, Err, PRIO, catOf, cv, days, due, fmtD, todayISO, useRadar } from "@/lib/client/radar";
 
 const ALTA = 50;
 const BANDS = [
@@ -12,6 +12,52 @@ const BANDS = [
   { k: "lo", l: "1% a 49%", a: 1, b: ALTA - 1 },
 ] as const;
 const today = new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Sao_Paulo" }).format(new Date());
+
+const addD = (iso: string, n: number) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const fmtDay = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "UTC" }).replace(".", "");
+const bucket = (n: number) => (!n ? 0 : n <= 5 ? 1 : n <= 20 ? 2 : n <= 50 ? 3 : n <= 100 ? 4 : 5);
+const WEEKS = 14;
+const DL = ["Seg", "", "Qua", "", "Sex", "", "Dom"];
+
+/** Agenda de encerramentos: quantos editais fecham em cada dia; escolha um atalho ou clique no primeiro e no último dia. */
+function Agenda({ daily }: { daily: Record<string, number> }) {
+  const router = useRouter();
+  const t0 = todayISO();
+  const start = addD(t0, -((new Date(`${t0}T12:00:00Z`).getUTCDay() + 6) % 7));
+  const [range, setRange] = useState<{ from: string; to: string } | null>({ from: t0, to: addD(t0, 7) });
+  const [pick, setPick] = useState<string | null>(null);
+  const [hover, setHover] = useState<string | null>(null);
+  const sum = (a: string, b: string) => Object.entries(daily).reduce((t, [d, n]) => t + (d >= a && d <= b ? n : 0), 0);
+  const presets: Array<[string, number]> = [["Hoje", 0], ["3 dias", 3], ["7 dias", 7], ["15 dias", 15], ["30 dias", 30]];
+  const shown = pick ? { from: hover && hover < pick ? hover : pick, to: hover && hover > pick ? hover : pick } : range;
+  const last = addD(start, WEEKS * 7 - 1);
+  const peaks = Object.entries(daily).filter(([d]) => d >= t0 && d <= last).sort((a, b) => b[1] - a[1]).slice(0, 2);
+  function click(d: string) {
+    if (!pick) { setPick(d); setHover(d); return; }
+    setRange(d < pick ? { from: d, to: pick } : { from: pick, to: d }); setPick(null); setHover(null);
+  }
+  const months: Array<{ w: number; label: string }> = [];
+  for (let w = 0; w < WEEKS; w += 1) { const label = new Date(`${addD(start, w * 7)}T12:00:00Z`).toLocaleDateString("pt-BR", { month: "short", timeZone: "UTC" }).replace(".", ""); if (!months.length || months[months.length - 1].label !== label) months.push({ w, label }); }
+  return <div className="card agenda">
+    <div className="card-h"><div><h2>Agenda de encerramentos</h2><small>Quantos editais da base fecham em cada dia. Escolha um atalho ou clique no primeiro e no último dia do período.</small></div>
+      {peaks.length > 0 && <span className="src-note">Picos: {peaks.map(([d, n], i) => <span key={d}>{i ? " e " : ""}<b>{d.slice(8, 10)}/{d.slice(5, 7)} com {n}</b></span>)} editais</span>}</div>
+    <div className="ag-body">
+      <div className="ag-pre" role="group" aria-label="Atalhos de período">{presets.map(([label, n]) => { const r = { from: t0, to: addD(t0, n) }; const on = !pick && range?.from === r.from && range?.to === r.to;
+        return <button key={label} type="button" aria-pressed={on} onClick={() => { setRange(r); setPick(null); setHover(null); }}><span>{label}</span><b>{sum(r.from, r.to)}</b></button>; })}</div>
+      <div className="hm-wrap"><div className="hm" role="grid" aria-label="Calendário de encerramentos">
+        <div/>{Array.from({ length: WEEKS }, (_, w) => <div className="ml" key={`m${w}`}>{months.find((m) => m.w === w)?.label ?? ""}</div>)}
+        {DL.map((dl, r) => [<div className="dl" key={`d${r}`}>{dl}</div>, ...Array.from({ length: WEEKS }, (_, w) => {
+          const d = addD(start, w * 7 + r); const n = daily[d] || 0;
+          if (d < t0) return <span key={d} className="hc past" aria-hidden="true"/>;
+          const inR = shown && d >= shown.from && d <= shown.to; const edge = shown && (d === shown.from || d === shown.to);
+          return <button key={d} type="button" className={`hc ${inR ? "in" : ""} ${edge ? "edge" : ""} ${d === t0 ? "today" : ""}`} data-b={bucket(n)} title={`${fmtDay(d)}: ${n} ${n === 1 ? "edital encerra" : "editais encerram"}${d === t0 ? " (hoje)" : ""}`} aria-label={`${fmtDay(d)}, ${n} editais`} onMouseEnter={() => { if (pick) setHover(d); }} onClick={() => click(d)}>{n >= 100 ? <span className="pk">{n}</span> : null}</button>; })])}
+      </div>
+      <div className="hm-leg">menos <i data-b="0"/><i data-b="1"/><i data-b="2"/><i data-b="3"/><i data-b="4"/><i data-b="5"/> mais · 1 a 5 · 6 a 20 · 21 a 50 · 51 a 100 · mais de 100 editais por dia</div></div>
+    </div>
+    <div className="ag-f"><div className="sum">{pick ? <>Início em <b>{fmtDay(pick)}</b>. Agora clique no último dia.</> : range ? <><b>{range.from === range.to ? fmtDay(range.from) : `${fmtDay(range.from)} a ${fmtDay(range.to)}`}</b> · {sum(range.from, range.to)} editais encerram neste período</> : "Escolha um período"}</div>
+      {range && !pick && <button className="btn primary" type="button" onClick={() => router.push(`/oportunidades?from=${range.from}&to=${range.to}&minScore=0`)}>Ver estes editais em Oportunidades &rarr;</button>}</div>
+  </div>;
+}
 
 export default function HomePage() {
   const router = useRouter();
@@ -87,5 +133,6 @@ export default function HomePage() {
         </div>
       </div>
     </div>}
+    {data && !error && <Agenda daily={data.daily ?? {}}/>}
   </section>;
 }
