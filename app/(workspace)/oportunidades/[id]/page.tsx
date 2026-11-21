@@ -3,129 +3,139 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, FileText, RefreshCw, Search, Send } from "lucide-react";
-import { ApiError } from "@/components/multi-select";
-import { SegmentBadge } from "@/components/segment-badge";
 import { PdfViewer, type PdfViewerHandle, type SearchHit } from "@/components/pdf-viewer";
-import { SEGMENTS, TRIAGE_STATUSES } from "@/lib/shared/constants";
+import { Err, REASONS, ST, ST_KEYS, brl, catOf, cv, days, fmtTs, setTriage, useRadar } from "@/lib/client/radar";
 
 type Source = Record<string, any>;
-type Opportunity = { id: string; numero_edital: string; orgao: string; uf: string; regiao: string; municipio: string; objeto: string; valor_estimado: number | null; data_abertura: string | null; data_encerramento: string; url_edital: string | null; segmento_principal_id: string | null; aderencia_percentual: number; termos_encontrados: string[] | null; evidencias_json: unknown; status_triagem: string; motivo_descarte?: string | null; created_at: string; chave_unica: string; fonte_json: Source | null };
-type Document = { id: string; documento_nome: string; url_origem: string; status_processamento: string; paginas: number | null; mensagem_erro: string | null };
-type Segment = { segmento_id: string; aderencia_percentual: number; segmentos: { nome: string; cor_hex: string | null } | null };
-type Payload = { opportunity: Opportunity; documents: Document[]; segments: Segment[] };
+type Opportunity = { id: string; numero_edital: string; orgao: string; uf: string; municipio: string; objeto: string; valor_estimado: number | null; data_encerramento: string; segmento_principal_id: string | null; aderencia_percentual: number; termos_encontrados: string[] | null; evidencias_json: unknown; status_triagem: string; motivo_descarte?: string | null; triagem_atualizada_em?: string | null; fonte_json: Source | null };
+type Doc = { id: string; documento_nome: string; paginas: number | null };
+type Payload = { opportunity: Opportunity; documents: Doc[] };
 type Citation = { document?: string; page?: number | null; excerpt?: string; chunkId?: string };
 type PncpFile = { seq: number; name: string; type: string | null; publishedAt: string | null };
 
-const STATUS_HINT: Record<string, string> = { nova: "Ainda não avaliado", em_analise: "Alguém está avaliando", aprovada: "A SisnacMed vai participar", descartada: "Fora do interesse; pede motivo" };
-const REASONS = ["Fora do portfólio", "Prazo curto", "Valor baixo", "Exigência técnica", "Outro"];
+const DEST: Record<string, string> = { nova: "Fica na coluna Novas da Triagem", em_analise: "Vai para a coluna Em análise", aprovada: "Vai para a coluna Aprovadas", descartada: "Vai para a coluna Descartadas" };
+const pncpDate = (value?: string | null) => { if (!value) return "Não informado"; const m = String(value).match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/); return m ? `${m[3]}/${m[2]}/${m[1]}${m[4] ? ` às ${m[4]}:${m[5]}` : ""}` : "Não informado"; };
+function jsonArray(value: unknown): Array<Record<string, unknown>> { const parse = (v: unknown) => Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null) : []; if (typeof value === "string") { try { return parse(JSON.parse(value)); } catch { return []; } } return parse(value); }
+const DOC = <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/></svg>;
 
-const pncpDate = (value?: string | null) => {
-  if (!value) return "Não informado";
-  const match = String(value).match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/);
-  if (!match) return "Não informado";
-  return `${match[3]}/${match[2]}/${match[1]}${match[4] ? ` às ${match[4]}:${match[5]}` : ""}`;
-};
-const daysLeft = (value?: string | null) => { const time = value ? Date.parse(value) : NaN; return Number.isNaN(time) ? null : Math.ceil((time - Date.now()) / 86400000); };
-const money = (value: number | null | undefined) => value == null || value <= 1 ? "Não informado" : new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
-function jsonArray(value: unknown): Array<Record<string, unknown>> { if (Array.isArray(value)) return value.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null); if (typeof value === "string") { try { const parsed: unknown = JSON.parse(value); return Array.isArray(parsed) ? parsed.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null) : []; } catch { return []; } } return []; }
+function Ring({ v }: { v: number }) {
+  const r = 50, c = 2 * Math.PI * r;
+  return <div className="ring"><svg width="116" height="116" viewBox="0 0 116 116"><circle cx="58" cy="58" r={r} fill="none" stroke="var(--wash)" strokeWidth="9"/><circle cx="58" cy="58" r={r} fill="none" stroke="var(--crit)" strokeWidth="9" strokeLinecap="round" strokeDasharray={`${c * v / 100} ${c}`}/></svg><div className="v"><div>{v}%<small>NO EDITAL</small></div></div></div>;
+}
 
-export default function OpportunityDetailPage() {
-  const params = useParams<{ id: string }>(); const id = params.id;
-  const [payload, setPayload] = useState<Payload | null>(null); const [error, setError] = useState(""); const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(""); const [notice, setNotice] = useState(""); const [question, setQuestion] = useState(""); const [answer, setAnswer] = useState(""); const [citations, setCitations] = useState<Citation[]>([]); const [revision, setRevision] = useState(0); const [hits, setHits] = useState<SearchHit[] | null>(null); const [searched, setSearched] = useState("");
-  const [files, setFiles] = useState<PncpFile[] | null>(null); const [filesError, setFilesError] = useState(""); const [activeFile, setActiveFile] = useState<number | null>(null); const [discarding, setDiscarding] = useState(false);
+export default function EditalPage() {
+  const { id } = useParams<{ id: string }>();
+  const { patchRow } = useRadar();
+  const [payload, setPayload] = useState<Payload | null>(null);
+  const [error, setError] = useState(""); const [loading, setLoading] = useState(true); const [rev, setRev] = useState(0);
+  const [files, setFiles] = useState<PncpFile[] | null>(null); const [filesError, setFilesError] = useState(""); const [active, setActive] = useState<number | null>(null);
+  const [busy, setBusy] = useState(""); const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null); const [moved, setMoved] = useState(false);
+  const [q, setQ] = useState(""); const [hits, setHits] = useState<SearchHit[] | null>(null); const [searched, setSearched] = useState("");
+  const [answer, setAnswer] = useState(""); const [citations, setCitations] = useState<Citation[]>([]);
+  const [counter, setCounter] = useState<((term: string) => number) | null>(null);
   const viewer = useRef<PdfViewerHandle>(null);
+  const mirror = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(async () => { setLoading(true); setError(""); try { const response = await fetch(`/api/opportunities/${encodeURIComponent(id)}`, { cache: "no-store" }); const body = await response.json(); if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`); setPayload(body as Payload); } catch (cause) { setPayload(null); setError(cause instanceof Error ? cause.message : "Erro ao consultar o edital."); } finally { setLoading(false); } }, [id]);
-  useEffect(() => { void load(); }, [load, revision]);
+  const load = useCallback(async () => { setLoading(true); setError(""); try { const r = await fetch(`/api/opportunities/${encodeURIComponent(id)}`, { cache: "no-store" }); const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`); setPayload(b as Payload); } catch (e) { setPayload(null); setError(e instanceof Error ? e.message : "Erro ao consultar o edital."); } finally { setLoading(false); } }, [id]);
+  useEffect(() => { void load(); }, [load, rev]);
   useEffect(() => {
     let alive = true; setFiles(null); setFilesError("");
-    fetch(`/api/opportunities/${encodeURIComponent(id)}/files`).then(async (response) => { const body = await response.json(); if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`); return body.files as PncpFile[]; })
-      .then((list) => { if (!alive) return; setFiles(list); const main = list.find((file) => /edital/i.test(`${file.type} ${file.name}`)) ?? list[0]; setActiveFile(main ? main.seq : null); })
-      .catch((cause) => { if (alive) { setFiles([]); setFilesError(cause instanceof Error ? cause.message : "Não foi possível listar os arquivos."); } });
+    fetch(`/api/opportunities/${encodeURIComponent(id)}/files`).then(async (r) => { const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`); return b.files as PncpFile[]; })
+      .then((list) => { if (!alive) return; setFiles(list); const main = list.find((f) => /edital/i.test(`${f.type} ${f.name}`)) ?? list[0]; setActive(main ? main.seq : null); })
+      .catch((e) => { if (alive) { setFiles([]); setFilesError(e instanceof Error ? e.message : "Não foi possível listar os arquivos."); } });
     return () => { alive = false; };
   }, [id]);
 
-  async function updateStatus(status: string, motivo = "") {
-    if (status === "descartada" && !motivo) { setDiscarding(true); return; }
-    setBusy("status"); setNotice(""); setDiscarding(false);
-    try { const response = await fetch(`/api/opportunities/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ status, motivo }) }); const body = await response.json(); if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`); setPayload((current) => current ? { ...current, opportunity: { ...current.opportunity, status_triagem: body.data.status_triagem, motivo_descarte: body.data.motivo_descarte } } : current); setNotice("Status atualizado."); }
-    catch (cause) { setNotice(cause instanceof Error ? cause.message : "Não foi possível atualizar o status."); } finally { setBusy(""); }
+  const o = payload?.opportunity;
+  const src: Source = o?.fonte_json ?? {};
+  const evidence = useMemo(() => o ? jsonArray(o.evidencias_json) : [], [o]);
+  const evidenceTexts = useMemo(() => evidence.map((e) => String(e.trecho || "")).filter((t) => t.length > 12), [evidence]);
+  const terms = useMemo(() => o?.termos_encontrados ?? [], [o]);
+  const acc = useMemo(() => counter ? terms.map((k) => { const n = counter(k); return { k, n }; }) : null, [counter, terms]);
+  const file = files?.find((f) => f.seq === active) ?? null;
+
+  async function status(s: string, motivo = "") {
+    if (!o) return; setBusy("status"); setNotice(null);
+    try { const saved = await setTriage(o.id, s, motivo); setPayload((cur) => cur && { ...cur, opportunity: { ...cur.opportunity, ...saved } }); patchRow(o.id, saved); setMoved(true); }
+    catch (e) { setNotice({ ok: false, text: e instanceof Error ? e.message : "Não foi possível salvar o status." }); } finally { setBusy(""); }
   }
-  async function processDocuments() { setBusy("documents"); setNotice(""); try { const response = await fetch(`/api/opportunities/${encodeURIComponent(id)}/documents`, { method: "POST" }); const body = await response.json(); if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`); setNotice(`Processamento concluído: ${body.found ?? 0} anexos encontrados, ${body.processed ?? 0} processados, ${body.skipped ?? 0} ignorados, ${body.pages ?? 0} páginas.`); setRevision((n) => n + 1); } catch (cause) { setNotice(cause instanceof Error ? cause.message : "Não foi possível processar os anexos."); } finally { setBusy(""); } }
-  function searchDocument(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); const term = question.trim(); if (term.length < 2) return;
-    const result = viewer.current?.search(term) ?? null;
-    setSearched(term); setHits(result);
+  function search(e: FormEvent) {
+    e.preventDefault(); const term = q.trim(); if (term.length < 2) return;
+    const result = viewer.current?.search(term) ?? null; setSearched(term); setHits(result);
     if (result?.length) viewer.current?.jumpTo({ page: result[0].page, text: result[0].text });
   }
-  async function ask() { setBusy("ask"); setAnswer(""); setCitations([]); setNotice(""); try { const response = await fetch(`/api/opportunities/${encodeURIComponent(id)}/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question }) }); const body = await response.json(); if (!response.ok || body.error) throw new Error(body.error || `Falha HTTP ${response.status}`); setAnswer(typeof body.answer === "string" ? body.answer : ""); setCitations(Array.isArray(body.citations) ? body.citations as Citation[] : []); } catch (cause) { setNotice(cause instanceof Error ? cause.message : "Não foi possível consultar os anexos."); } finally { setBusy(""); } }
+  async function readAttachments() { setBusy("docs"); setNotice(null); try { const r = await fetch(`/api/opportunities/${encodeURIComponent(id)}/documents`, { method: "POST" }); const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`); setNotice({ ok: true, text: `Leitura concluída: ${b.processed ?? 0} anexos processados, ${b.pages ?? 0} páginas.` }); setRev((n) => n + 1); } catch (e) { setNotice({ ok: false, text: e instanceof Error ? e.message : "Não foi possível ler os anexos." }); } finally { setBusy(""); } }
+  async function ask() { setBusy("ask"); setAnswer(""); setCitations([]); setNotice(null); try { const r = await fetch(`/api/opportunities/${encodeURIComponent(id)}/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: q }) }); const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`); setAnswer(typeof b.answer === "string" ? b.answer : ""); setCitations(Array.isArray(b.citations) ? b.citations : []); } catch (e) { setNotice({ ok: false, text: e instanceof Error ? e.message : "Não foi possível consultar os anexos." }); } finally { setBusy(""); } }
 
-  const opportunity = payload?.opportunity;
-  const source: Source = opportunity?.fonte_json ?? {};
-  const evidence = useMemo(() => opportunity ? jsonArray(opportunity.evidencias_json) : [], [opportunity]);
-  const evidenceTexts = useMemo(() => evidence.map((item) => String(item.trecho || "")).filter((text) => text.length > 12), [evidence]);
-  const terms = useMemo(() => opportunity?.termos_encontrados ?? [], [opportunity]);
-  const segment = SEGMENTS.find((item) => item.id === opportunity?.segmento_principal_id);
-  const left = daysLeft(source.dataEncerramentoProposta ? `${source.dataEncerramentoProposta}-03:00` : opportunity?.data_encerramento);
-  const file = files?.find((item) => item.seq === activeFile) ?? null;
+  if (error) return <section className="page"><div><Link href="/oportunidades" className="back">&larr; Voltar às oportunidades</Link></div><Err message={error} onRetry={() => setRev((n) => n + 1)}/></section>;
+  if (!o) return <section className="page"><div><Link href="/oportunidades" className="back">&larr; Voltar às oportunidades</Link></div><div className="card loading">{loading ? "Carregando o edital…" : "Edital indisponível."}</div></section>;
 
-  return <div className="page-content">
-    <Link href="/oportunidades" className="back-link"><ArrowLeft size={13}/> Voltar às oportunidades</Link>
-    {error ? <ApiError message={error} onRetry={() => setRevision((n) => n + 1)}/> : !opportunity ? <div className="card loading">{loading ? "Carregando detalhes…" : "Oportunidade indisponível."}</div> : <>
-      <article className="card edital-head" style={{ "--segment-color": segment?.color ?? "var(--line)" } as React.CSSProperties}>
-        <div className="edital-chips"><SegmentBadge segmentId={opportunity.segmento_principal_id}/>{source.modalidadeNome && <span className="chip-dark">{source.modalidadeNome}</span>}{source.usuarioNome && <span className="chip-soft" title="Sistema de compras usado pelo órgão">{source.usuarioNome}</span>}</div>
-        <h1 className="edital-org">{opportunity.orgao || "Órgão não informado"}</h1>
-        <div className="edital-line">{source.modalidadeNome || "Edital"} {opportunity.numero_edital} · {[opportunity.municipio, opportunity.uf].filter(Boolean).join("/")}</div>
-        {source.unidadeOrgao?.nomeUnidade && <div className="edital-line">Unidade compradora: <strong>{source.unidadeOrgao.nomeUnidade}</strong></div>}
-        <div className="edital-label">Objeto</div><p className="edital-object">{opportunity.objeto || "Objeto não informado"}</p>
-        <dl className="edital-facts">
-          <div><dt>Encerramento das propostas</dt><dd className={left != null && left <= 3 ? "urgent" : ""}>{source.dataEncerramentoProposta ? pncpDate(source.dataEncerramentoProposta) : pncpDate(opportunity.data_encerramento)}{left != null ? ` · ${left <= 0 ? "hoje" : `D+${left}`}` : ""}</dd></div>
-          <div><dt>Início das propostas</dt><dd>{pncpDate(source.dataAberturaProposta)}</dd></div>
-          <div><dt>Publicação no PNCP</dt><dd>{pncpDate(source.dataPublicacaoPncp)}</dd></div>
-          <div><dt>Valor estimado</dt><dd>{money(opportunity.valor_estimado)}</dd></div>
-          <div><dt>Modo de disputa</dt><dd>{source.modoDisputaNome || "Não informado"}</dd></div>
-          <div><dt>Situação no PNCP</dt><dd>{source.situacaoCompraNome || "Não informado"}</dd></div>
-          <div><dt>Processo</dt><dd>{source.processo || "Não informado"}</dd></div>
-          <div><dt>Amparo legal</dt><dd>{source.amparoLegal?.nome || "Não informado"}</dd></div>
-          <div><dt>Registro de preços</dt><dd>{source.srp == null ? "Não informado" : source.srp ? "Sim" : "Não"}</dd></div>
-          <div><dt>Aderência no Radar</dt><dd>{opportunity.aderencia_percentual ?? 0}%</dd></div>
-        </dl>
-        <div className="edital-label">Status deste edital</div>
-        <div className="triage-options" role="radiogroup" aria-label="Status de triagem">{TRIAGE_STATUSES.map((item) => <button type="button" role="radio" aria-checked={opportunity.status_triagem === item.id} key={item.id} className={`triage-option ${item.id}`} disabled={busy === "status"} onClick={() => void updateStatus(item.id)}><strong>{item.label}</strong><span>{STATUS_HINT[item.id]}</span></button>)}</div>
-        {discarding && <div className="triage-reasons"><span>Motivo do descarte:</span>{REASONS.map((reason) => <button type="button" className="chip-soft" key={reason} onClick={() => void updateStatus("descartada", reason)}>{reason}</button>)}<button type="button" className="button button-small" onClick={() => setDiscarding(false)}>Cancelar</button></div>}
-        {opportunity.status_triagem === "descartada" && opportunity.motivo_descarte && <p className="card-note">Motivo registrado: {opportunity.motivo_descarte}</p>}
-        <div className="edital-label">Arquivos publicados no PNCP</div>
-        {files === null ? <p className="card-note">Consultando o PNCP…</p> : files.length === 0 ? <p className="card-note">{filesError || "O PNCP não lista arquivos para esta compra."}</p> :
-          <div className="file-list">{files.map((item) => <div className={`file-row ${item.seq === activeFile ? "active" : ""}`} key={item.seq}><FileText size={16}/><div><strong>{item.name}</strong><span>{[item.type, item.publishedAt ? `publicado em ${pncpDate(item.publishedAt).slice(0, 10)}` : null].filter(Boolean).join(" · ")}</span></div><button type="button" className="button button-small" onClick={() => { setActiveFile(item.seq); viewer.current?.jumpTo({ page: 1 }); }}>Ver documento</button><a className="button button-small" href={`/api/opportunities/${encodeURIComponent(id)}/files/${item.seq}?download=1`}>Baixar</a></div>)}</div>}
-      </article>
+  const c = catOf(o.segmento_principal_id);
+  const d = days(src.dataEncerramentoProposta ? `${src.dataEncerramentoProposta}-03:00` : o.data_encerramento);
+  const st = ST[o.status_triagem] ? o.status_triagem : "nova";
+  const found = acc ? acc.filter((x) => x.n > 0).length : 0;
+  const ringV = acc && acc.length ? Math.round(found / acc.length * 100) : 0;
 
-      <div className="detail-grid">
-        <section className="card side-panel"><h3>Evidência</h3><p>Por que esta licitação entrou no Radar.</p>
-          {terms.length ? <div className="term-tags">{terms.map((term) => <span className="term-tag" key={term}>{term}</span>)}</div> : <p className="card-note">Nenhum termo do vocabulário foi encontrado.</p>}
-          {evidence.length ? <div className="evidence-list">{evidence.map((item, index) => <button type="button" className="evidence-item" key={`${String(item.termo)}-${index}`} onClick={() => viewer.current?.jumpTo({ page: Number(item.pagina) || null, text: String(item.trecho || "") })}><div className="evidence-term">{String(item.termo || "Evidência")}{item.fonte ? ` · ${String(item.fonte)}` : ""}{item.pagina ? ` · página ${String(item.pagina)}` : ""}</div><div className="evidence-text">{String(item.trecho || "Trecho não informado")}</div></button>)}</div> : null}
-          {payload?.segments.length ? <div className="term-list">{payload.segments.map((entry) => <div className="term-chip" key={entry.segmento_id}><SegmentBadge segmentId={entry.segmento_id}/><strong>{entry.aderencia_percentual}%</strong></div>)}</div> : null}
-        </section>
-        <section className="card side-panel"><div className="terms-card-head"><div><h3>Busca de termos no edital</h3><p>Digite um termo. O Radar procura no documento aberto, marca cada ocorrência e lista as páginas.</p></div><button className="button button-small" onClick={() => void processDocuments()} disabled={Boolean(busy)} title="Lê os anexos do PNCP para permitir perguntas"><RefreshCw size={12}/> Ler anexos</button></div>
-          <form className="chat-form" onSubmit={searchDocument}><input className="input" maxLength={1200} aria-label="Termo para buscar no edital" placeholder="Ex.: prazo de entrega, garantia, amostra" value={question} onChange={(event) => setQuestion(event.target.value)}/><button className="button button-primary" type="submit" disabled={question.trim().length < 2} aria-label="Buscar no documento"><Search size={13}/> Buscar</button></form>
-          <div className="search-results" aria-live="polite">
-            {hits === null && searched ? <div className="callout">O documento ainda não terminou de carregar. Tente de novo em instantes.</div> : null}
-            {hits && <div className="search-count"><b>{hits.length >= 200 ? "200+" : hits.length}</b> {hits.length === 1 ? "ocorrência" : "ocorrências"} de “{searched}” no documento aberto{hits.length ? " · clique para ir ao trecho" : ""}</div>}
-            {hits?.slice(0, 50).map((hit, index) => <button type="button" className="evidence-item" key={`${hit.page}-${index}`} onClick={() => viewer.current?.jumpTo({ page: hit.page, text: hit.text })}><div className="evidence-term">Página {hit.page}</div><div className="evidence-text">{hit.snippet}</div></button>)}
-            {hits && hits.length > 50 && <p className="card-note">Mostrando as 50 primeiras. Todas estão marcadas no documento.</p>}
-          </div>
-          <details className="ask-ai"><summary>Perguntar aos anexos com IA</summary>
-            <p className="card-note">Usa os anexos lidos pelo botão “Ler anexos”. A resposta cita o trecho de origem.</p>
-            <div className="chat-messages" aria-live="polite">{answer && <div className="chat-message assistant">{answer}</div>}{citations.map((citation, index) => <button type="button" className="evidence-item" key={citation.chunkId || index} onClick={() => viewer.current?.jumpTo({ page: citation.page ?? null, text: citation.excerpt ?? null })}><div className="evidence-term">{citation.document || "Documento"}{citation.page != null ? ` · página ${citation.page}` : ""} · ver no documento</div><div className="evidence-text">“{citation.excerpt || "Trecho não retornado"}”</div></button>)}{answer && citations.length === 0 && <div className="callout">A resposta não veio acompanhada de trechos verificáveis.</div>}</div>
-            <button className="button" type="button" onClick={() => void ask()} disabled={busy === "ask" || question.trim().length < 3}><Send size={13}/> {busy === "ask" ? "Consultando…" : "Perguntar"}</button>
-          </details>
-          {payload?.documents.length ? <p className="card-note">{payload.documents.length} anexo(s) lido(s) · {payload.documents.reduce((sum, doc) => sum + (doc.paginas ?? 0), 0)} páginas</p> : null}
-        </section>
+  return <section className="page" style={cv(o.segmento_principal_id)}>
+    <div><Link href="/oportunidades" className="back">&larr; Voltar às oportunidades</Link></div>
+    <div className="card dhead">
+      <div className="dchips">{c ? <span className="tag" style={cv(c.id)}>{c.nome}</span> : <span className="tag none">Sem categoria</span>}{src.modalidadeNome && <span className="dchip dk">{src.modalidadeNome}</span>}{src.usuarioNome && <span className="dchip" title="Sistema de compras usado pelo órgão">{src.usuarioNome}</span>}</div>
+      <h1 className="dorg">{o.orgao || "Órgão não informado"}</h1>
+      <div className="dline">{src.modalidadeNome || "Edital"} {o.numero_edital} · {[o.municipio, o.uf].filter(Boolean).join("/")}</div>
+      {src.unidadeOrgao?.nomeUnidade && <div className="dline2">Unidade compradora: <b>{src.unidadeOrgao.nomeUnidade}</b></div>}
+      <div className="dlbl">Objeto</div><p className="dobj">{o.objeto || "Objeto não informado"}</p>
+      <div className="dfacts">
+        <div className="df"><span>Encerramento das propostas</span><b className={d != null && d <= 3 ? "hot" : ""}>{pncpDate(src.dataEncerramentoProposta || o.data_encerramento)}{d != null ? ` · ${d <= 0 ? "hoje" : `D+${d}`}` : ""}</b></div>
+        <div className="df"><span>Início das propostas</span><b>{pncpDate(src.dataAberturaProposta)}</b></div>
+        <div className="df"><span>Publicação no PNCP</span><b>{pncpDate(src.dataPublicacaoPncp)}</b></div>
+        <div className="df"><span>Valor estimado</span><b>{brl(o.valor_estimado)}</b></div>
+        <div className="df"><span>Modo de disputa</span><b>{src.modoDisputaNome || "Não informado"}</b></div>
+        <div className="df"><span>Situação no PNCP</span><b>{src.situacaoCompraNome || "Não informado"}</b></div>
+        <div className="df"><span>Processo</span><b>{src.processo || "Não informado"}</b></div>
+        <div className="df"><span>Amparo legal</span><b>{src.amparoLegal?.nome || "Não informado"}</b></div>
+        <div className="df"><span>Registro de preços</span><b>{src.srp == null ? "Não informado" : src.srp ? "Sim" : "Não"}</b></div>
+        <div className="df"><span>Aderência no Radar</span><b>{o.aderencia_percentual ?? 0}%</b></div>
+        <div className="df"><span>Status na Triagem</span><b className={`st-b ${ST[st].cls}`} style={{ color: st === "em_analise" ? "var(--warn)" : st === "aprovada" ? "var(--ok)" : st === "descartada" ? "var(--crit)" : undefined }}>{ST[st].one}{o.triagem_atualizada_em && st !== "nova" ? <small style={{ fontWeight: 400, color: "var(--muted)" }}> · {fmtTs(o.triagem_atualizada_em)}</small> : null}</b></div>
       </div>
-      {notice && <div className={/atualizado|concluído/i.test(notice) ? "success-banner" : "error-banner"} role="status">{notice}</div>}
+      <div className="triage"><div className="lbl">Status deste edital</div>
+        <div className="stc" role="radiogroup" aria-label="Status deste edital">{ST_KEYS.map((k) => <button key={k} className={`sto ${ST[k].cls}`} type="button" role="radio" aria-checked={st === k} disabled={busy === "status"} onClick={() => void status(k, k === "descartada" ? (o.motivo_descarte || REASONS[0]) : "")}><b>{ST[k].one}</b><small>{DEST[k]}</small></button>)}</div>
+        {moved && <div className="stmsg"><span>Feito. Este edital está agora na coluna <b>{ST[st].many}</b> da Triagem.</span><Link href="/triagem">Abrir a Triagem &rarr;</Link></div>}
+        {st === "descartada" && <div className="reasons"><span>Motivo do descarte:</span>{REASONS.map((r) => <button key={r} className="chip" type="button" aria-pressed={o.motivo_descarte === r} onClick={() => void status("descartada", r)}>{r}</button>)}</div>}
+      </div>
+      <div className="dlbl">Arquivos publicados no PNCP</div>
+      {files === null ? <p className="sub">Consultando o PNCP…</p> : !files.length ? <p className="sub">{filesError || "O PNCP não lista arquivos para esta compra."}</p> :
+        <div className="files">{files.map((f) => <div className="file" key={f.seq} style={f.seq === active ? { borderColor: "var(--cc,var(--brand))" } : undefined}>{DOC}<div><b>{f.name}</b><small>{[f.type, f.publishedAt ? `publicado em ${pncpDate(f.publishedAt).slice(0, 10)}` : null].filter(Boolean).join(" · ")}</small></div><button className="btn small" type="button" onClick={() => { setActive(f.seq); setCounter(null); mirror.current?.scrollIntoView({ block: "start" }); }}>Ver documento</button><a className="btn small" href={`/api/opportunities/${encodeURIComponent(id)}/files/${f.seq}?download=1`}>Baixar</a></div>)}</div>}
+    </div>
+    {notice && <div className={notice.ok ? "okmsg" : "err"} role="status">{notice.text}</div>}
 
-      {file ? <PdfViewer ref={viewer} key={file.seq} src={`/api/opportunities/${encodeURIComponent(id)}/files/${file.seq}`} downloadHref={`/api/opportunities/${encodeURIComponent(id)}/files/${file.seq}?download=1`} title={`${file.name} · ${opportunity.orgao}`} terms={terms} evidence={evidenceTexts}/>
-        : files && <div className="card empty-state"><strong>Documento indisponível</strong><p>{filesError || "O PNCP não publicou arquivos para esta compra."}</p></div>}
-    </>}
-  </div>;
+    <div className="dgrid">
+      <div className="card"><div className="card-h"><div><h2>Evidência e acurácia</h2><small>Por que esta licitação entrou no Radar</small></div></div>
+        <div className="evid">
+          {evidence.length ? evidence.slice(0, 6).map((e, i) => <button key={i} type="button" className="ev-btn" onClick={() => viewer.current?.jumpTo({ page: Number(e.pagina) || null, text: String(e.trecho || "") })}><div className="ev"><small>Evidência · {String(e.termo || "termo")}{e.fonte ? ` · ${String(e.fonte)}` : ""}{e.pagina ? ` · página ${String(e.pagina)}` : ""}</small>{String(e.trecho || o.objeto)}</div></button>)
+            : terms.length ? <div className="ev"><small>Evidência · Objeto</small>{o.objeto}</div> : <div className="ev"><small>Sem evidência</small>Nenhum termo SisnacMed foi encontrado no objeto desta licitação.</div>}
+          {terms.length > 0 && <div className="acc">{acc ? <Ring v={ringV}/> : <Ring v={0}/>}<div className="kw">{terms.map((k) => { const n = acc?.find((x) => x.k === k)?.n ?? null; const pct = n == null ? 0 : n > 0 ? 100 : 0;
+            return <div key={k} className={`kwr ${pct ? "" : "zero"}`}><span className="nm" title={k}>{k}</span><span className="pc">{n == null ? "…" : `${pct}%`}</span><div className="tr"><span style={{ width: `${pct}%` }}/></div><span className="oc">{n == null ? "aguardando o documento" : n ? `${n}× no documento aberto` : "não aparece no documento aberto"}</span></div>; })}</div></div>}
+          {terms.length > 0 && <p className="accnote">{acc ? `${found} de ${acc.length} palavras-chave aparecem no documento aberto.` : "A conferência começa quando o documento terminar de carregar."} A aderência de {o.aderencia_percentual}% vem do texto do objeto no PNCP.</p>}
+        </div>
+      </div>
+      <aside className="card ask" aria-label="Busca de termos no edital">
+        <div className="card-h"><div><h2>Busca de termos no edital</h2><small>Digite um termo. A resposta mostra onde aquilo aparece no documento.</small></div></div>
+        <form className="askf" onSubmit={search}><input className="input" placeholder="Ex.: prazo de entrega, garantia, amostra" aria-label="Termo para buscar no edital" value={q} onChange={(e) => setQ(e.target.value)}/><button className="btn primary" type="submit" disabled={q.trim().length < 2}>Buscar</button></form>
+        <div className="chat" aria-live="polite">
+          {hits === null && searched && <div className="msg a">O documento ainda não terminou de carregar. Tente de novo em instantes.</div>}
+          {hits && <><div className="msg q">{searched}</div><div className="msg a">{hits.length ? <>{hits.length >= 200 ? "200+" : hits.length} {hits.length === 1 ? "ocorrência" : "ocorrências"} no documento aberto. Clique para ir ao trecho.</> : "Não encontrei esse termo no documento aberto. Tente outra palavra ou abra outro arquivo."}
+            {hits.slice(0, 30).map((h, i) => <button key={i} className="src" type="button" onClick={() => viewer.current?.jumpTo({ page: h.page, text: h.text })}><span className="path">{file?.name ?? "Edital"} › página {h.page}</span>“{h.snippet}”</button>)}</div></>}
+          {answer && <div className="msg a">{answer}{citations.map((ct, i) => <button key={ct.chunkId || i} className="src" type="button" onClick={() => viewer.current?.jumpTo({ page: ct.page ?? null, text: ct.excerpt ?? null })}><span className="path">{ct.document || "Documento"}{ct.page != null ? ` › página ${ct.page}` : ""}</span>“{ct.excerpt || "Trecho não retornado"}”</button>)}</div>}
+        </div>
+        <div className="parts-h">Perguntar aos anexos com IA</div>
+        <div className="ask-ai"><p className="accnote" style={{ margin: "6px 0 10px" }}>Lê os anexos do PNCP e responde com o trecho de origem. {payload?.documents.length ? `${payload.documents.length} anexo(s) lido(s).` : "Nenhum anexo lido ainda."}</p>
+          <div className="head-actions"><button className="btn small" type="button" disabled={Boolean(busy)} onClick={() => void readAttachments()}>{busy === "docs" ? "Lendo…" : "Ler anexos"}</button><button className="btn small" type="button" disabled={busy === "ask" || q.trim().length < 3} onClick={() => void ask()}>{busy === "ask" ? "Consultando…" : "Perguntar com IA"}</button></div></div>
+      </aside>
+    </div>
+
+    <div className="mirror" ref={mirror}>
+      {file ? <PdfViewer ref={viewer} key={file.seq} src={`/api/opportunities/${encodeURIComponent(id)}/files/${file.seq}`} downloadHref={`/api/opportunities/${encodeURIComponent(id)}/files/${file.seq}?download=1`} title={`${file.name} · ${o.orgao}`} terms={terms} evidence={evidenceTexts} onReady={(count) => setCounter(() => count)}/>
+        : files && <div className="card empty"><b>Documento indisponível</b><br/>{filesError || "O PNCP não publicou arquivos para esta compra."}</div>}
+    </div>
+  </section>;
 }
