@@ -1,0 +1,11 @@
+.git/
+.next/
+node_modules/
+.env
+.env.*
+!.env.example
+*.log
+*.tsbuildinfo
+Abrir-Radar.command
+tests/
+AGENTS.md

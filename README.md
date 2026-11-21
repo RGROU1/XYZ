@@ -48,3 +48,7 @@ O código e o esquema SQL estão neste pacote. Dados reais e arquivos do Supabas
 ## Configuração assistida no Mac
 
 Abra Abrir-Radar.command e acesse http://127.0.0.1:3014. Se o banco ainda estiver sem conexão, o Radar abre a tela de configuração. Preencha a URL do Supabase e a chave secreta do servidor ou service_role. A conexão é testada antes de salvar as variáveis em .env.local. A chave OpenAI pode ser adicionada nessa mesma tela.
+
+## Coleta e classificação
+
+A coleta consulta propostas abertas com encerramento até 90 dias à frente e prioriza as publicações mais recentes. Cada execução coleta até dez páginas e guarda o ponto de continuação no conector. A pré-classificação é um índice lexical baseado nos termos encontrados, sem interpretação de probabilidade ou comprovação de compatibilidade técnica. Termos genéricos isolados recebem pontuação limitada. O tamanho do vocabulário não reduz o score dos termos já encontrados.

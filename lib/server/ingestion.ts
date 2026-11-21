@@ -96,20 +96,23 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
     const dateFinal = pncpDate(horizon);
     const config = connector.config_json ?? {};
     const scanDay = new Date().toISOString().slice(0, 10);
-    const previousPage = config.scan_day === scanDay ? Number(config.next_page) : 1;
-    const startPage = Number.isSafeInteger(previousPage) && previousPage > 0 ? previousPage : 1;
+    const firstPage = await fetchPncpPage(1, dateFinal);
+    const totalPages = Math.max(1, firstPage.totalPages);
+    const previousPage = config.scan_day === scanDay && config.scan_direction === "desc" && !config.scan_complete
+      ? Number(config.next_page) : totalPages;
+    const startPage = Number.isSafeInteger(previousPage) && previousPage > 0
+      ? Math.min(previousPage, totalPages) : totalPages;
     const fetchDeadline = Date.now() + 110000;
     let nextPage = startPage;
     let scanComplete = false;
     const collected: PncpRow[] = [];
-    let totalPages = startPage;
-    for (let page = startPage; page < startPage + MAX_PAGES_PER_SYNC && page <= totalPages; page += 1) {
+    // PNCP lists oldest publications first. Start at the last page to prioritize new notices.
+    for (let page = startPage; page > Math.max(0, startPage - MAX_PAGES_PER_SYNC); page -= 1) {
       if (Date.now() >= fetchDeadline) break;
-      const result = await fetchPncpPage(page, dateFinal);
-      totalPages = Math.max(page, result.totalPages);
+      const result = page === 1 ? firstPage : await fetchPncpPage(page, dateFinal);
       collected.push(...result.data);
-      nextPage = page + 1;
-      if (!result.data.length || page >= totalPages) {
+      nextPage = page - 1;
+      if (page === 1) {
         scanComplete = true;
         nextPage = 1;
         break;
@@ -168,7 +171,7 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
     }
 
     const finished = new Date().toISOString();
-    await db.from("conectores_fonte").update({ status: "conectado", ativo: true, ultima_sincronizacao: finished, total_coletado: Number(connector.total_coletado || 0) + newCount, ultima_mensagem: null, config_json: { ...config, scan_day: scanDay, next_page: nextPage, horizon_days: SEARCH_HORIZON_DAYS, scan_complete: scanComplete } }).eq("id", connector.id);
+    await db.from("conectores_fonte").update({ status: "conectado", ativo: true, ultima_sincronizacao: finished, total_coletado: Number(connector.total_coletado || 0) + newCount, ultima_mensagem: null, config_json: { ...config, scan_day: scanDay, next_page: nextPage, horizon_days: SEARCH_HORIZON_DAYS, scan_complete: scanComplete, scan_direction: "desc" } }).eq("id", connector.id);
     await db.from("sync_runs").update({ status: "concluida", itens_recebidos: received, itens_novos: newCount, concluida_em: finished, mensagem: `${received} retornados; ${newCount} novos ou atualizados. Páginas a partir de ${startPage}; próxima ${nextPage}. Encerramento até ${dateFinal}.` }).eq("id", run.id);
     return { runId: run.id, received, newCount, saved: rows.length, pagesLimit: MAX_PAGES_PER_SYNC, finishedAt: finished, nextPage, scanComplete };
   } catch (error) {
