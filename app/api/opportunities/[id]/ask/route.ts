@@ -18,7 +18,7 @@ export async function POST(request: NextRequest, { params }: Context) {
   const { id } = await params;
   const body = await request.json().catch(() => ({}));
   const question = typeof body.question === "string" ? body.question.trim().slice(0, 1200) : "";
-  if (question.length < 8) return NextResponse.json({ error: "Escreva uma pergunta com pelo menos 8 caracteres." }, { status: 400 });
+  if (question.length < 3) return NextResponse.json({ error: "Escreva um termo ou uma pergunta com pelo menos 3 caracteres." }, { status: 400 });
   try {
     const db = getSupabaseAdmin();
     const { data: opportunity } = await db.from("licitacoes").select("id,numero_edital,orgao").eq("id", id).maybeSingle();

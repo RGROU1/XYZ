@@ -81,3 +81,7 @@ button.evidence-item{display:block;width:100%;text-align:left;font:inherit;curso
 @media (min-width:961px){.page-content>.detail-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}}
 .status-pill,.segment-badge{font-size:11.5px;padding:4px 9px}
 .segment-badge{color:color-mix(in srgb,var(--segment-color,#676A6B) 70%,var(--ink))}
+
+/* Logo oficial (versão negativa para o fundo verde profundo) */
+.brand-logo{display:grid;gap:8px}.brand-logo img{width:180px;height:auto;display:block}
+@media(max-width:780px){.brand-logo img{width:130px}}

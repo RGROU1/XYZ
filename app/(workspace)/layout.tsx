@@ -41,7 +41,7 @@ export default function WorkspaceLayout({ children }: { children: React.ReactNod
   return <div className="app-frame">
     <aside className="sidebar">
       <Link href="/" className="brand-lockup" aria-label="SisnacMed Radar">
-        <div className="brand-mark">S</div><div><div className="brand-name">SISNACMED</div><div className="brand-sub">Radar de licitações</div></div>
+        <div className="brand-logo"><img src="/sisnacmed-logo-negativo.png" alt="SisnacMed Soluções em Saúde" width={180} height={37}/><div className="brand-sub">Radar de licitações</div></div>
       </Link>
       <div className="nav-caption">Inteligência comercial</div>
       <nav className="nav-list">
