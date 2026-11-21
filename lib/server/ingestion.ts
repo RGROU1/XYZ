@@ -11,12 +11,19 @@ export const SEARCH_HORIZON_DAYS = 15;
  * eram 483 de 957 editais, quase sempre serviços.
  */
 export const MODALITIES = [6, 8, 4, 7, 5] as const;
-const PARALLEL_PAGES = 4;
+/** Uma página por vez: com 4 em paralelo o PNCP passou a responder HTTP 429 (limite de requisições). */
+const PARALLEL_PAGES = 1;
+const PAGE_PAUSE_MS = 400;
 const FETCH_BUDGET_MS = 230000;
 
 type PncpRow = Record<string, any>;
 type TermRow = { termo: string; peso: number; grupo_vocabulario_id: string; ativo: boolean };
 type SegmentRow = { id: string; nome: string; grupo_vocabulario_id: string };
+
+/** O PNCP recusou por excesso de consultas (HTTP 429) mesmo depois das novas tentativas. */
+class PncpRateLimited extends Error {
+  constructor() { super("O PNCP está limitando as consultas (HTTP 429). A coleta continua na próxima rodada; tente de novo em alguns minutos."); }
+}
 
 async function fetchPncpPage(page: number, dateFinal: string, modality: number) {
   const url = new URL(PNCP_OPEN_API);
@@ -25,21 +32,28 @@ async function fetchPncpPage(page: number, dateFinal: string, modality: number) 
   url.searchParams.set("pagina", String(page));
   url.searchParams.set("tamanhoPagina", String(PAGE_SIZE));
   let lastError: unknown;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
       const response = await fetch(url, { headers: { accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(15000) });
       if (response.status === 204) return { data: [] as PncpRow[], totalPages: page, status: 204 };
-      if ((response.status === 429 || response.status >= 500) && attempt < 2) {
-        await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1500));
-        continue;
+      if (response.status === 429 || response.status >= 500) {
+        if (attempt < 3) {
+          // Respeita o Retry-After do PNCP quando ele vem; senão espera 2 s, 5 s e 10 s.
+          const retryAfter = Number(response.headers.get("retry-after"));
+          const wait = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter, 20) * 1000 : [2000, 5000, 10000][attempt];
+          await new Promise((resolve) => setTimeout(resolve, wait));
+          continue;
+        }
+        if (response.status === 429) throw new PncpRateLimited();
       }
       if (!response.ok) throw new Error(`PNCP retornou HTTP ${response.status}.`);
       const body = await response.json();
       if (!Array.isArray(body.data)) throw new Error("A resposta pública do PNCP não contém a lista esperada em data[].");
       return { data: body.data as PncpRow[], totalPages: Number(body.totalPaginas || page), status: response.status };
     } catch (error) {
+      if (error instanceof PncpRateLimited) throw error;
       lastError = error;
-      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1500));
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 2000));
     }
   }
   throw lastError instanceof Error ? lastError : new Error("Falha ao consultar o PNCP.");
@@ -112,6 +126,8 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
     const fetchDeadline = Date.now() + FETCH_BUDGET_MS;
     const collected: PncpRow[] = [];
     let pagesRead = 0;
+    let rateLimited = false;
+    try {
     for (const modality of MODALITIES) {
       const key = String(modality);
       if (cursors[key]?.done) continue;
@@ -127,6 +143,7 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
           continue;
         }
         cursor = { next: total, total, done: false };
+        cursors[key] = cursor;
       }
       // O PNCP lista as publicações mais antigas primeiro; a leitura começa pela última página para priorizar as novas.
       while (cursor.next >= 1 && Date.now() < fetchDeadline) {
@@ -135,9 +152,16 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
         for (const result of results) collected.push(...result.data);
         pagesRead += pages.length;
         cursor.next -= pages.length;
+        await new Promise((resolve) => setTimeout(resolve, PAGE_PAUSE_MS));
       }
       cursor.done = cursor.next < 1;
       cursors[key] = cursor;
+    }
+    } catch (error) {
+      // Limite do PNCP: guarda o que já veio e o ponto de parada; a próxima rodada continua dali.
+      if (!(error instanceof PncpRateLimited)) throw error;
+      if (!collected.length) throw error;
+      rateLimited = true;
     }
     const scanComplete = MODALITIES.every((modality) => cursors[String(modality)]?.done);
     received = collected.length;
@@ -194,7 +218,7 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
 
     const finished = new Date().toISOString();
     await db.from("conectores_fonte").update({ status: "conectado", ativo: true, ultima_sincronizacao: finished, total_coletado: Number(connector.total_coletado || 0) + newCount, ultima_mensagem: null, config_json: { ...config, scan_day: scanDay, horizon_days: SEARCH_HORIZON_DAYS, modalities: MODALITIES, cursors, scan_complete: scanComplete } }).eq("id", connector.id);
-    await db.from("sync_runs").update({ status: "concluida", itens_recebidos: received, itens_novos: newCount, concluida_em: finished, mensagem: `${received} retornados em ${pagesRead} páginas; ${newCount} novos. ${scanComplete ? "Varredura do dia concluída" : "Varredura do dia continua na próxima rodada"}. Encerramento até ${dateFinal}.` }).eq("id", run.id);
+    await db.from("sync_runs").update({ status: "concluida", itens_recebidos: received, itens_novos: newCount, concluida_em: finished, mensagem: `${received} retornados em ${pagesRead} páginas; ${newCount} novos. ${rateLimited ? "PNCP limitou as consultas; a varredura continua na próxima rodada" : scanComplete ? "Varredura do dia concluída" : "Varredura do dia continua na próxima rodada"}. Encerramento até ${dateFinal}.` }).eq("id", run.id);
     return { runId: run.id, received, newCount, saved: rows.length, pagesRead, finishedAt: finished, scanComplete };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Falha inesperada na sincronização PNCP.";
