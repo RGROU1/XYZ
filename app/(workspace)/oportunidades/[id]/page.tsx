@@ -48,9 +48,9 @@ export default function EditalPage() {
   useEffect(() => { void load(); }, [load, rev]);
   useEffect(() => {
     let alive = true; setFiles(null); setFilesError("");
-    fetch(`/api/opportunities/${encodeURIComponent(id)}/files`).then(async (r) => { const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`); return b.files as PncpFile[]; })
+    fetch(`/api/opportunities/${encodeURIComponent(id)}/files`, { signal: AbortSignal.timeout(45000) }).then(async (r) => { const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`); return b.files as PncpFile[]; })
       .then((list) => { if (!alive) return; setFiles(list); const main = list.find((f) => /edital/i.test(`${f.type} ${f.name}`)) ?? list[0]; setActive(main ? main.seq : null); })
-      .catch((e) => { if (alive) { setFiles([]); setFilesError(e instanceof Error ? e.message : "Não foi possível listar os arquivos."); } });
+      .catch((e) => { if (alive) { setFiles([]); setFilesError(e instanceof Error && e.name === "TimeoutError" ? "O PNCP demorou mais de 45 segundos para responder." : e instanceof Error ? e.message : "Não foi possível listar os arquivos."); } });
     return () => { alive = false; };
   }, [id]);
 
@@ -69,6 +69,7 @@ export default function EditalPage() {
   const extra = useMemo(() => counter ? vocabTerms.map((k) => ({ k, n: counter(k) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n) : null, [counter, vocabTerms]);
   const acc = useMemo(() => counter ? terms.map((k) => { const n = counter(k); return { k, n }; }) : null, [counter, terms]);
   const file = files?.find((f) => f.seq === active) ?? null;
+  const pncpPage = useMemo(() => { const m = String(o?.fonte_json?.numeroControlePNCP || "").match(/^(\d{14})-\d-(\d+)\/(\d{4})$/); return m ? `https://pncp.gov.br/app/editais/${m[1]}/${m[3]}/${Number(m[2])}` : null; }, [o]);
 
   async function status(s: string, motivo = "") {
     if (!o) return; setBusy("status"); setNotice(null);
@@ -80,8 +81,8 @@ export default function EditalPage() {
     const result = viewer.current?.search(term) ?? null; setSearched(term); setHits(result);
     if (result?.length) viewer.current?.jumpTo({ page: result[0].page, text: result[0].text });
   }
-  async function readAttachments() { setBusy("docs"); setNotice(null); try { const r = await fetch(`/api/opportunities/${encodeURIComponent(id)}/documents`, { method: "POST" }); const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`); setNotice({ ok: true, text: `Leitura concluída: ${b.processed ?? 0} anexos processados, ${b.pages ?? 0} páginas.` }); setRev((n) => n + 1); } catch (e) { setNotice({ ok: false, text: e instanceof Error ? e.message : "Não foi possível ler os anexos." }); } finally { setBusy(""); } }
-  async function ask(mode: "pergunta" | "resumo" = "pergunta") { setBusy(mode === "resumo" ? "sum" : "ask"); setAnswer(""); setCitations([]); setAsked(mode === "resumo" ? "Resumo do edital" : q.trim()); setNotice(null); try { const r = await fetch(`/api/opportunities/${encodeURIComponent(id)}/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: q, mode }) }); const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`); const omitted = Array.isArray(b.omitted) && b.omitted.length ? `\n\nFicaram de fora desta leitura: ${b.omitted.join("; ")}.` : ""; setAnswer((typeof b.answer === "string" ? b.answer : "") + omitted); setCitations(Array.isArray(b.citations) ? b.citations : []); } catch (e) { setNotice({ ok: false, text: e instanceof Error ? e.message : "Não foi possível consultar os anexos." }); } finally { setBusy(""); } }
+  async function readAttachments(): Promise<boolean> { setBusy("docs"); setNotice(null); try { const r = await fetch(`/api/opportunities/${encodeURIComponent(id)}/documents`, { method: "POST" }); const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`); setNotice({ ok: true, text: `Leitura concluída: ${b.processed ?? 0} anexos processados, ${b.pages ?? 0} páginas.` }); await load(true); return true; } catch (e) { setNotice({ ok: false, text: e instanceof Error ? e.message : "Não foi possível ler os anexos." }); return false; } finally { setBusy(""); } }
+  async function ask(mode: "pergunta" | "resumo" = "pergunta") { if (!payload?.documents.length && !(await readAttachments())) return; setBusy(mode === "resumo" ? "sum" : "ask"); setAnswer(""); setCitations([]); setAsked(mode === "resumo" ? "Resumo do edital" : q.trim()); setNotice(null); try { const r = await fetch(`/api/opportunities/${encodeURIComponent(id)}/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: q, mode }) }); const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`); const omitted = Array.isArray(b.omitted) && b.omitted.length ? `\n\nFicaram de fora desta leitura: ${b.omitted.join("; ")}.` : ""; setAnswer((typeof b.answer === "string" ? b.answer : "") + omitted); setCitations(Array.isArray(b.citations) ? b.citations : []); } catch (e) { setNotice({ ok: false, text: e instanceof Error ? e.message : "Não foi possível consultar os anexos." }); } finally { setBusy(""); } }
 
   if (error) return <section className="page"><div><Link href="/oportunidades" className="back">&larr; Voltar às oportunidades</Link></div><Err message={error} onRetry={() => setRev((n) => n + 1)}/></section>;
   if (!o) return <section className="page"><div><Link href="/oportunidades" className="back">&larr; Voltar às oportunidades</Link></div><div className="card loading">{loading ? "Carregando o edital…" : "Edital indisponível."}</div></section>;
@@ -119,7 +120,7 @@ export default function EditalPage() {
         {st === "descartada" && <div className="reasons"><span>Motivo do descarte:</span>{REASONS.map((r) => <button key={r} className="chip" type="button" aria-pressed={o.motivo_descarte === r} onClick={() => void status("descartada", r)}>{r}</button>)}</div>}
       </div>
       <div className="dlbl">Arquivos publicados no PNCP</div>
-      {files === null ? <p className="sub">Consultando o PNCP…</p> : !files.length ? <p className="sub">{filesError || "O PNCP não lista arquivos para esta compra."}</p> :
+      {files === null ? <p className="sub">Consultando o PNCP…</p> : !files.length ? <p className="sub">{filesError || "O PNCP não lista arquivos para esta compra."}{pncpPage && <> <a href={pncpPage} target="_blank" rel="noreferrer">Abrir esta compra no portal do PNCP</a>.</>}</p> :
         <div className="files">{files.map((f) => <div className="file" key={f.seq} style={f.seq === active ? { borderColor: "var(--cc,var(--brand))" } : undefined}>{DOC}<div><b>{f.name}</b><small>{[f.type, f.publishedAt ? `publicado em ${pncpDate(f.publishedAt).slice(0, 10)}` : null].filter(Boolean).join(" · ")}</small></div><button className="btn small" type="button" onClick={() => { setActive(f.seq); setCounter(null); mirror.current?.scrollIntoView({ block: "start" }); }}>Ver documento</button><a className="btn small" href={`/api/opportunities/${encodeURIComponent(id)}/files/${f.seq}?download=1`}>Baixar</a></div>)}</div>}
     </div>
     {notice && <div className={notice.ok ? "okmsg" : "err"} role="status">{notice.text}</div>}
@@ -145,8 +146,8 @@ export default function EditalPage() {
           {answer && <>{asked && <div className="msg q">{asked}</div>}<div className="msg a"><div style={{ whiteSpace: "pre-wrap" }}>{answer}</div>{citations.length > 0 && <div className="accnote" style={{ margin: "8px 0 4px" }}>Fontes citadas pela API do Claude. Clique para ir ao trecho.</div>}{citations.map((ct, i) => <button key={i} className="src" type="button" onClick={() => viewer.current?.jumpTo({ page: ct.page ?? null, text: ct.excerpt ?? null })}><span className="path">{ct.document || "Documento"}{ct.page != null ? ` › página ${ct.page}${ct.endPage ? `–${ct.endPage}` : ""}` : ""}</span>“{ct.excerpt || "Trecho não retornado"}”</button>)}</div></>}
         </div>
         <div className="parts-h">Perguntar aos anexos com IA</div>
-        <div className="ask-ai"><p className="accnote" style={{ margin: "6px 0 10px" }}>A API do Claude lê os anexos do PNCP, resume o edital e responde citando documento e página. Use o campo acima para escrever a pergunta. {payload?.documents.length ? `${payload.documents.length} anexo(s) lido(s).` : "Nenhum anexo lido ainda."}</p>
-          <div className="head-actions"><button className="btn small" type="button" disabled={Boolean(busy)} onClick={() => void readAttachments()}>{busy === "docs" ? "Lendo…" : "Ler anexos"}</button><button className="btn small" type="button" disabled={Boolean(busy) || !payload?.documents.length} onClick={() => void ask("resumo")}>{busy === "sum" ? "Resumindo…" : "Resumir edital"}</button><button className="btn small" type="button" disabled={Boolean(busy) || q.trim().length < 3} onClick={() => void ask()}>{busy === "ask" ? "Consultando…" : "Perguntar com IA"}</button></div></div>
+        <div className="ask-ai"><p className="accnote" style={{ margin: "6px 0 10px" }}>A API do Claude lê os anexos do PNCP, resume o edital e responde citando documento e página. Use o campo acima para escrever a pergunta. {payload?.documents.length ? `${payload.documents.length} anexo(s) lido(s).` : "Na primeira pergunta ou resumo, os anexos são lidos automaticamente (pode levar 1 a 2 minutos)."}</p>
+          <div className="head-actions"><button className="btn small" type="button" disabled={Boolean(busy)} onClick={() => void readAttachments()}>{busy === "docs" ? "Lendo os anexos…" : "Ler anexos"}</button><button className="btn small" type="button" disabled={Boolean(busy)} onClick={() => void ask("resumo")}>{busy === "sum" ? "Resumindo…" : "Resumir edital"}</button><button className="btn small" type="button" disabled={Boolean(busy) || q.trim().length < 3} onClick={() => void ask()}>{busy === "ask" ? "Consultando…" : "Perguntar com IA"}</button></div></div>
       </aside>
     </div>
 

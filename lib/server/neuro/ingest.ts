@@ -109,8 +109,33 @@ export async function neuroClassify(candidates: NeuroCandidate[], terms: Array<N
   return {
     provider,
     results,
-    stats: { lidos: first.verdicts.size, reaproveitados: reuse.size, sem_leitura: candidates.length - verdicts.size, zona_cinzenta: gray.length, com_itens: reread.length, falhas: first.failures + second.failures, erro: (second.lastError || first.lastError || "").slice(0, 300) },
+    stats: { distribuicao: distribution(candidates, verdicts), amostra: sample(candidates, verdicts), lidos: first.verdicts.size, reaproveitados: reuse.size, sem_leitura: candidates.length - verdicts.size, zona_cinzenta: gray.length, com_itens: reread.length, falhas: first.failures + second.failures, erro: (second.lastError || first.lastError || "").slice(0, 300) },
   };
+}
+
+/** Quantos editais caíram em cada faixa de aderência (para calibrar sem gravar o que ficou de fora). */
+function distribution(candidates: NeuroCandidate[], verdicts: Map<string, SemanticVerdict>) {
+  const out = { sem_segmento: 0, abaixo_030: 0, de_030_a_063: 0, de_063_acima: 0 };
+  for (const entry of candidates) {
+    const verdict = verdicts.get(entry.key);
+    if (!verdict) continue;
+    const value = bestAderencia(verdict);
+    if (!Object.keys(verdict.aderencia).length) out.sem_segmento += 1;
+    else if (value < GRAY_ZONE.min) out.abaixo_030 += 1;
+    else if (value < GRAY_ZONE.max) out.de_030_a_063 += 1;
+    else out.de_063_acima += 1;
+  }
+  return out;
+}
+
+/** Os 12 editais de maior aderência do lote, gravados ou não, com o motivo dado pela IA. */
+function sample(candidates: NeuroCandidate[], verdicts: Map<string, SemanticVerdict>) {
+  return candidates
+    .filter((entry) => verdicts.has(entry.key))
+    .map((entry) => ({ entry, verdict: verdicts.get(entry.key)! }))
+    .sort((a, b) => bestAderencia(b.verdict) - bestAderencia(a.verdict))
+    .slice(0, 12)
+    .map(({ entry, verdict }) => ({ id: entry.key, aderencia: verdict.aderencia, motivo: verdict.motivo, objeto: entry.text.slice(0, 220) }));
 }
 
 /** Grava avaliações por segmento e itens (item 0 = objeto). Tabelas da migração neuro; falha aqui não derruba a coleta. */

@@ -45,7 +45,7 @@ export function RadarProvider({ children }: { children: React.ReactNode }) {
 export const useRadar = () => useContext(RadarContext);
 
 /* ---------- formatação e regras compartilhadas ---------- */
-export const PRIO = 80;
+export const PRIO = 65;
 export const CATS = SEGMENTS.map((item) => ({ id: item.id, nome: item.name, marca: item.brand }));
 export const catOf = (id: string | null | undefined) => CATS.find((item) => item.id === id);
 export const cv = (id: string | null | undefined) => (id ? { "--cc": `var(--c-${id})` } : {}) as React.CSSProperties;

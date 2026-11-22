@@ -5,6 +5,8 @@ import { rescoreAll } from "@/lib/server/rescore";
 import { runPendingTriage } from "@/lib/server/triage-run";
 
 export const runtime = "nodejs";
+// Região São Paulo: a API de arquivos e itens do PNCP falhou a partir dos EUA (itens vazios em 40 de 40 editais em 22/11/2026).
+export const preferredRegion = "gru1";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 

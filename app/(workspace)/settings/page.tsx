@@ -32,7 +32,7 @@ export default function SettingsPage() {
             <div className="an"><span className="who">API DO CLAUDE</span><b>Análise do edital</b><small>Leitura, resumo e respostas citadas</small></div>
             <div className="an"><span className="who">INTERFACE</span><b>Decisão</b><small>Triagem: análise, aprovação, descarte</small></div>
           </div>
-          <div className="kpi3"><div><b>{data ? data.collected.toLocaleString("pt-BR") : "—"}</b><span>editais na base hoje</span></div><div><b>7</b><span>segmentos com vocabulário próprio</span></div><div><b>15 dias</b><span>janela de encerramento por coleta</span></div><div><b>2×/dia</b><span>coleta às 7h e às 13h</span></div></div>
+          <div className="kpi3"><div><b>{data ? data.collected.toLocaleString("pt-BR") : "—"}</b><span>editais na base hoje</span></div><div><b>7</b><span>segmentos com vocabulário próprio</span></div><div><b>15 dias</b><span>janela de encerramento por coleta</span></div><div><b>Semanal</b><span>coleta às segundas, 6h</span></div></div>
         </section>
         <section className="msec" id="m2"><h3><span className="k">02</span>Coleta no PNCP</h3>
           <p>A cada execução o sistema consulta a API pública do PNCP, pede só contratações com proposta aberta e percorre as páginas. Um ponto de continuação garante que a rodada seguinte siga de onde a anterior parou.</p>
@@ -42,14 +42,13 @@ export default function SettingsPage() {
             <tr><td>Falhas</td><td>nova tentativa em erro 429 e 5xx</td><td>A API do PNCP limita e oscila</td></tr>
             <tr><td>Duplicidade</td><td>chave única por edital</td><td>A mesma licitação não entra duas vezes</td></tr></tbody></table>
         </section>
-        <section className="msec" id="m3"><h3><span className="k">03</span>Índice de aderência</h3>
-          <p>O texto do objeto é normalizado (sem acentos, minúsculas) e comparado com o vocabulário de cada segmento. Termos &quot;Encontrar&quot; provam que o edital pede o produto; &quot;Reforçar&quot; somam pontos só junto com um termo Encontrar; &quot;Excluir&quot; zera o segmento.</p>
-          <div className="formula"><span className="c">{"// evidência do segmento s"}</span><span><b>E(s)</b> = Σ especificidade(termo) × peso(termo)</span><span className="c">{"// índice com retorno decrescente"}</span><span><b>Aderência(s)</b> = 100 × (1 − e<sup>−E(s)/3</sup>)</span><span className="c">{"// trava de segurança"}</span><span>sem termo Encontrar → aderência máxima de <b>25%</b>; termo Excluir → <b>0%</b></span></div>
+        <section className="msec" id="m3"><h3><span className="k">03</span>Como o edital entra no Radar (motor neuro-simbólico)</h3>
+          <p>Cada edital coletado é lido pela API do Claude contra os contextos completos dos 7 segmentos (lib/server/neuro/segment-profiles.ts). A leitura devolve quanto o objeto corresponde a cada segmento e o motivo. Os termos do Mapa de termos só reforçam a nota (âncora e contexto) ou a reduzem (exclusão). Quando a leitura fica em dúvida, o Radar baixa os itens do edital no PNCP e lê de novo.</p>
+          <div className="formula"><span className="c">{"// nota do segmento"}</span><span><b>Nota</b> = leitura semântica (até 80) + âncora literal (até 15) + contexto literal (até 10)</span><span className="c">{"// exclusão"}</span><span>termo de exclusão → nota × 0,65 com âncora, × 0,20 sem âncora</span><span className="c">{"// entrada no Radar"}</span><span>entra quando a decisão é <b>relevante</b> ou <b>revisar</b></span></div>
           <div className="tiers2">
-            <div style={{ ["--sc" as string]: "var(--ok)" } as React.CSSProperties}><b>80% ou mais</b><span>Alta aderência: lista da Visão geral</span></div>
-            <div style={{ ["--sc" as string]: "var(--brand)" } as React.CSSProperties}><b>50% a 79%</b><span>Boa aderência: revisar na Triagem</span></div>
-            <div style={{ ["--sc" as string]: "var(--warn)" } as React.CSSProperties}><b>26% a 49%</b><span>Média: aparece em Oportunidades</span></div>
-            <div style={{ ["--sc" as string]: "var(--muted)" } as React.CSSProperties}><b>1% a 25%</b><span>Baixa: termo genérico, revisar antes de agir</span></div>
+            <div style={{ ["--sc" as string]: "var(--ok)" } as React.CSSProperties}><b>Relevante</b><span>Nota 65 ou mais, com âncora ou leitura muito próxima do contexto</span></div>
+            <div style={{ ["--sc" as string]: "var(--brand)" } as React.CSSProperties}><b>Revisar</b><span>Nota de 45 a 64: entra no Radar para conferência na Triagem</span></div>
+            <div style={{ ["--sc" as string]: "var(--muted)" } as React.CSSProperties}><b>Descartar</b><span>Nota abaixo de 45: não entra</span></div>
           </div>
         </section>
         <section className="msec" id="m4"><h3><span className="k">04</span>Banco de dados (Supabase)</h3>
