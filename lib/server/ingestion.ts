@@ -119,7 +119,13 @@ function progress(cursors: Record<string, { next: number; total: number; done: b
   return `Varredura: ${read} de ${known} páginas conhecidas${pending ? `, ${pending} modalidades ainda não iniciadas` : ""}`;
 }
 
-export async function syncPncp(origin: "manual" | "agendada" = "manual") {
+/**
+ * Corte de gravação: só entra na base edital com aderência MAIOR OU IGUAL a este valor (score >= corte).
+ * Padrão 50, decidido pelo Rafael em 22/11/2026 (grava score >= 50, descarta score < 50). Variável RADAR_CORTE_MINIMO na Vercel muda o valor sem novo deploy de código.
+ */
+export const MIN_STORED_SCORE = Math.max(0, Math.min(100, Number(process.env.RADAR_CORTE_MINIMO ?? 50) || 0));
+
+export async function syncPncp(origin: "manual" | "agendada" = "manual", options: { freshSweep?: boolean } = {}) {
   const db = getSupabaseAdmin();
   const started = new Date().toISOString();
   const { data: connector, error: connectorError } = await db.from("conectores_fonte").select("id,total_coletado,config_json").eq("codigo", "pncp").maybeSingle();
@@ -149,7 +155,7 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
     // Agora cada rodada continua de onde a anterior parou, até terminar; só então começa outra.
     const sweepStarted = typeof config.sweep_started === "string" ? config.sweep_started : null;
     const sweepAgeDays = sweepStarted ? (Date.now() - Date.parse(sweepStarted)) / 86400000 : Infinity;
-    const resume = Boolean(config.cursors) && !config.scan_complete && config.horizon_days === SEARCH_HORIZON_DAYS && typeof config.sweep_date_final === "string" && sweepAgeDays < SWEEP_MAX_DAYS;
+    const resume = !options.freshSweep && Boolean(config.cursors) && !config.scan_complete && config.horizon_days === SEARCH_HORIZON_DAYS && typeof config.sweep_date_final === "string" && sweepAgeDays < SWEEP_MAX_DAYS;
     const horizon = new Date();
     horizon.setUTCDate(horizon.getUTCDate() + SEARCH_HORIZON_DAYS);
     // A data-limite fica fixa durante a varredura, para as páginas não mudarem de lugar entre as rodadas.
@@ -241,6 +247,8 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
       if (!byRules && !(record && triageScore(record) > 0)) return [];
       const merged = mergeTriage(scores, record);
       if (!byRules && !(merged[0]?.score > 0)) return [];
+      // Corte de gravação explícito: score >= RADAR_CORTE_MINIMO.
+      if ((merged[0]?.score ?? 0) < MIN_STORED_SCORE) return [];
       return [{ item, scores: merged, byRules, row: toRow(item, merged, connector.id, withAnalysis, hasIdf, state) }];
     });
     newCount = normalizedItems.filter(({ row }) => !priorStatuses.has(row.chave_unica)).length;
