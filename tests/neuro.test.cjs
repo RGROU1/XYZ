@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const ts = require('typescript');
 
+process.env.RADAR_PESOS = 'pdf';
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'radar-neuro-'));
 const sources = { constants: 'lib/shared/constants.ts', scoring: 'lib/server/scoring.ts', score: 'lib/server/neuro/score.ts' };
 for (const [name, source] of Object.entries(sources)) {

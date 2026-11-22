@@ -1,6 +1,8 @@
 import { getSupabaseAdmin } from "@/lib/server/supabase";
 import { hasAnalysisColumn } from "@/lib/server/rescore";
 import { mergeTriage, passesHealthGate, recordFor, triageByContext, triageEnabled, triageRecordOf, triageScore, triageStateOf, type TriageState } from "@/lib/server/cascade/context-triage";
+import { NEURO_VERSION, neuroAnalysis, neuroClassify, neuroPrefilter, neuroScores, persistNeuroDetails, storedVerdict, type NeuroResult } from "@/lib/server/neuro/ingest";
+import { neuroEnabled, semanticProvider, type SemanticVerdict } from "@/lib/server/neuro/semantic";
 import { analysisFor, scoreBySegment, worthKeeping, type IdfMap, parsePncpDate, pncpDate, regionForUf, safeNumber } from "@/lib/server/scoring";
 
 const PNCP_OPEN_API = "https://pncp.gov.br/api/consulta/v1/contratacoes/proposta";
@@ -23,6 +25,20 @@ const FETCH_BUDGET_MS = 230000;
 /** Com a triagem por contexto ligada, a leitura do PNCP para mais cedo e deixa tempo para a IA na mesma execução. */
 const FETCH_BUDGET_WITH_TRIAGE_MS = 160000;
 const TRIAGE_BUDGET_MS = 75000;
+/** Motor neuro-simbólico: leitura do PNCP mais curta, para sobrar tempo à leitura semântica na mesma execução. */
+const FETCH_BUDGET_NEURO_MS = 120000;
+const NEURO_BUDGET_MS = 120000;
+/** Com o Claude, a leitura de páginas para quando já há este número de editais da saúde com prazo aberto (o resto fica para o próximo lote). */
+const NEURO_CAP = Math.max(50, Number(process.env.RADAR_NEURO_POR_LOTE ?? 600) || 600);
+
+/** CNPJ, ano e sequencial da compra no PNCP (para o link e para baixar os itens). */
+function pncpIds(item: PncpRow) {
+  const key = String(item.numeroControlePNCP ?? "").trim();
+  const cnpj = String(item.orgaoEntidade?.cnpj ?? key.split("-")[0] ?? "");
+  const year = Number(item.anoCompra || key.match(/\/(\d{4})$/)?.[1] || new Date().getFullYear());
+  const sequence = Number(item.sequencialCompra || key.match(/-(\d+)\/\d{4}$/)?.[1] || 0);
+  return { cnpj, year, sequence };
+}
 
 type PncpRow = Record<string, any>;
 type TermRow = { termo: string; peso: number; grupo_vocabulario_id: string; ativo: boolean };
@@ -139,7 +155,9 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual", options
   const hasIdf = Object.keys(idf).length > 0;
   const withAnalysis = await hasAnalysisColumn();
   // A triagem por contexto precisa da coluna analise_json (fila de pendentes e veredito) e da chave do Claude.
-  const triageOn = withAnalysis && triageEnabled();
+  // Motor neuro-simbólico (porta de entrada): precisa da coluna analise_json e de um provedor semântico.
+  const neuroOn = withAnalysis && neuroEnabled();
+  const triageOn = !neuroOn && withAnalysis && triageEnabled();
 
   const { data: run, error: runError } = await db.from("sync_runs").insert({ conector_id: connector.id, origem: origin, status: "executando", iniciada_em: started }).select("id").single();
   if (runError) throw new Error("Não foi possível iniciar o registro da sincronização. Verifique se supabase/schema.sql foi aplicado.");
@@ -162,15 +180,25 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual", options
     const dateFinal: string = resume ? config.sweep_date_final : pncpDate(horizon);
     const sweepStart: string = resume && sweepStarted ? sweepStarted : started;
     const cursors: Record<string, { next: number; total: number; done: boolean }> = resume ? { ...config.cursors } : {};
-    const fetchDeadline = Date.now() + (triageOn ? FETCH_BUDGET_WITH_TRIAGE_MS : FETCH_BUDGET_MS);
+    const fetchDeadline = Date.now() + (neuroOn ? FETCH_BUDGET_NEURO_MS : triageOn ? FETCH_BUDGET_WITH_TRIAGE_MS : FETCH_BUDGET_MS);
     const collected: PncpRow[] = [];
+    const capOn = neuroOn && semanticProvider() === "claude";
+    let gated = 0;
+    const tally = (rows: PncpRow[]) => {
+      if (!capOn) return;
+      for (const row of rows) {
+        const closes = parsePncpDate(row.dataEncerramentoProposta, true);
+        if (closes && Date.parse(closes) > Date.now() && passesHealthGate([row.objetoCompra, row.informacaoComplementar].filter(Boolean).join(" "))) gated += 1;
+      }
+    };
+    const timeLeft = () => Date.now() < fetchDeadline && !(capOn && gated >= NEURO_CAP);
     let pagesRead = 0;
     let rateLimited = false;
     try {
     for (const modality of MODALITIES) {
       const key = String(modality);
       if (cursors[key]?.done) continue;
-      if (Date.now() >= fetchDeadline) break;
+      if (!timeLeft()) break;
       let cursor = cursors[key];
       if (!cursor) {
         const first = await fetchPncpPage(1, dateFinal, modality);
@@ -178,6 +206,7 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual", options
         const total = Math.max(1, first.totalPages);
         if (total === 1) {
           collected.push(...first.data);
+          tally(first.data);
           cursors[key] = { next: 0, total, done: true };
           continue;
         }
@@ -185,10 +214,10 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual", options
         cursors[key] = cursor;
       }
       // O PNCP lista as publicações mais antigas primeiro; a leitura começa pela última página para priorizar as novas.
-      while (cursor.next >= 1 && Date.now() < fetchDeadline) {
+      while (cursor.next >= 1 && timeLeft()) {
         const pages = Array.from({ length: Math.min(PARALLEL_PAGES, cursor.next) }, (_, i) => cursor!.next - i);
         const results = await Promise.all(pages.map((page) => fetchPncpPage(page, dateFinal, modality)));
-        for (const result of results) collected.push(...result.data);
+        for (const result of results) { collected.push(...result.data); tally(result.data); }
         pagesRead += pages.length;
         cursor.next -= pages.length;
         await new Promise((resolve) => setTimeout(resolve, PAGE_PAUSE_MS));
@@ -217,12 +246,13 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual", options
       const scores = scoreBySegment(text, termRows ?? [], segmentRows, idf);
       const byRules = worthKeeping(scores);
       return { item, scores, byRules, probe: toRow(item, scores, connector.id, false, hasIdf), text };
-    }).filter(({ probe, byRules, text }) => (byRules || (triageOn && passesHealthGate(text))) && probe.data_encerramento && Date.parse(probe.data_encerramento) > now && probe.chave_unica.length > 5);
+    }).filter(({ probe, byRules, text }) => (neuroOn ? neuroPrefilter(text, byRules) : byRules || (triageOn && passesHealthGate(text))) && probe.data_encerramento && Date.parse(probe.data_encerramento) > now && probe.chave_unica.length > 5);
 
     const keys = candidates.map(({ probe }) => probe.chave_unica);
     const priorStatuses = new Map<string, string>();
     const priorIds = new Map<string, string>();
     const priorTriage = new Map<string, TriageState>();
+    const priorVerdicts = new Map<string, SemanticVerdict>();
     if (keys.length) {
       for (let offset = 0; offset < keys.length; offset += 300) {
         const batch = keys.slice(offset, offset + 300);
@@ -233,14 +263,35 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual", options
           priorIds.set(row.chave_unica, row.id);
           const state = triageStateOf(row.analise_json);
           if (state) priorTriage.set(row.chave_unica, state);
+          const verdict = storedVerdict(row.analise_json);
+          if (verdict) priorVerdicts.set(row.chave_unica, verdict);
         }
       }
     }
     // Sem âncora: reaproveita o veredito já dado; os demais vão para a IA agora. Fica de fora o que ela
     // não confirmar ou o que não couber no tempo (a próxima varredura lê de novo).
-    const toJudge = candidates.filter(({ byRules, probe }) => !byRules && !priorTriage.has(probe.chave_unica));
+    const toJudge = neuroOn ? [] : candidates.filter(({ byRules, probe }) => !byRules && !priorTriage.has(probe.chave_unica));
     const judged = toJudge.length ? await triageByContext(toJudge.map(({ probe, text }) => ({ id: probe.chave_unica, text })), TRIAGE_BUDGET_MS) : null;
-    const normalizedItems = candidates.flatMap(({ item, scores, byRules, probe }) => {
+    type Normalized = { item: PncpRow; scores: ReturnType<typeof scoreBySegment>; byRules: boolean; row: Omit<ReturnType<typeof toRow>, "analise_json"> & { analise_json?: unknown }; neuro?: NeuroResult };
+    const neuro = neuroOn
+      ? await neuroClassify(candidates.map(({ item, probe, text }) => ({ key: probe.chave_unica, text, ...pncpIds(item) })), (termRows ?? []) as never, segmentRows.map((segment) => segment.id), NEURO_BUDGET_MS, priorVerdicts)
+      : null;
+    const neuroItems: Normalized[] = neuro ? candidates.flatMap(({ item, scores, byRules, probe }): Normalized[] => {
+      const result = neuro.results.get(probe.chave_unica);
+      if (!result) {
+        // Sem leitura semântica no tempo: o edital com âncora literal segue pelo motor de regras v3.
+        if (!byRules || (scores[0]?.score ?? 0) < MIN_STORED_SCORE) return [];
+        return [{ item, scores, byRules, row: toRow(item, scores, connector.id, withAnalysis, hasIdf) }];
+      }
+      const best = result.best;
+      if (!best || best.decisao === "descartar" || best.score_final < MIN_STORED_SCORE) return [];
+      const adapted = neuroScores(result.evaluations);
+      const base = toRow(item, adapted, connector.id, false, hasIdf);
+      const semanticEvidence = result.verdict.motivo ? [{ termo: "Leitura semântica (IA)", fonte: result.items.length ? "objeto e itens da contratação no PNCP" : "objeto da contratação no PNCP", trecho: result.verdict.motivo }] : [];
+      const row = { ...base, evidencias_json: [...semanticEvidence, ...base.evidencias_json], analise_json: neuroAnalysis(result, neuro.provider) };
+      return [{ item, scores: adapted, byRules: best.ancoras_match.length > 0, row, neuro: result }];
+    }) : [];
+    const normalizedItems: Normalized[] = neuro ? neuroItems : candidates.flatMap(({ item, scores, byRules, probe }): Normalized[] => {
       const verdict = judged?.verdicts.get(probe.chave_unica);
       const state: TriageState | null = priorTriage.get(probe.chave_unica) ?? (verdict ? recordFor(verdict) : null);
       const record = triageRecordOf({ triagem_ia: state });
@@ -275,13 +326,18 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual", options
       const { error } = await db.from("licitacao_segmentos").insert(segmentMappings.slice(offset, offset + 300));
       if (error) throw new Error(`Erro ao gravar a classificação por segmento: ${error.message}`);
     }
+    const neuroSaved = normalizedItems.flatMap(({ row, neuro: result }) => {
+      const id = saved.find((savedRow) => savedRow.chave_unica === row.chave_unica)?.id;
+      return id && result ? [{ id, key: row.chave_unica, objeto: row.objeto, result }] : [];
+    });
+    const details = neuroOn ? await persistNeuroDetails(db, neuroSaved) : null;
 
     const byRulesCount = normalizedItems.filter((entry) => entry.byRules).length;
     const forTriage = normalizedItems.length - byRulesCount;
     const sentToAi = toJudge.length;
     const finished = new Date().toISOString();
-    await db.from("conectores_fonte").update({ status: "conectado", ativo: true, ultima_sincronizacao: finished, total_coletado: Number(connector.total_coletado || 0) + newCount, ultima_mensagem: null, config_json: { ...config, scan_day: scanDay, horizon_days: SEARCH_HORIZON_DAYS, modalities: MODALITIES, cursors, scan_complete: scanComplete, sweep_started: sweepStart, sweep_date_final: dateFinal, ultima_rodada: { recebidos: received, unicos: uniqueItems.size, com_ancora: byRulesCount, enviados_ia: sentToAi, confirmados_ia: forTriage, novos: newCount, paginas: pagesRead } } }).eq("id", connector.id);
-    await db.from("sync_runs").update({ status: "concluida", itens_recebidos: received, itens_novos: newCount, concluida_em: finished, mensagem: `${received} retornados em ${pagesRead} páginas; ${byRulesCount} com âncora do Mapa de termos e prazo aberto${sentToAi ? ", " + forTriage + " de " + sentToAi + " da área da saúde sem âncora confirmados pela leitura por contexto da IA" : ""}, gravados; ${newCount} novos. ${progress(cursors)}. ${rateLimited ? "PNCP limitou as consultas; a varredura continua na próxima rodada" : scanComplete ? "Varredura completa concluída; a próxima rodada começa outra" : "A varredura continua na próxima rodada"}. Encerramento até ${dateFinal}.` }).eq("id", run.id);
+    await db.from("conectores_fonte").update({ status: "conectado", ativo: true, ultima_sincronizacao: finished, total_coletado: Number(connector.total_coletado || 0) + newCount, ultima_mensagem: null, config_json: { ...config, scan_day: scanDay, horizon_days: SEARCH_HORIZON_DAYS, modalities: MODALITIES, cursors, scan_complete: scanComplete, sweep_started: sweepStart, sweep_date_final: dateFinal, ultima_rodada: { motor: neuroOn ? NEURO_VERSION : "regras-v3", neuro: neuro ? { provedor: neuro.provider, ...neuro.stats, gravados: neuroSaved.length, detalhes: details } : null, recebidos: received, unicos: uniqueItems.size, com_ancora: byRulesCount, enviados_ia: sentToAi, confirmados_ia: forTriage, novos: newCount, paginas: pagesRead } } }).eq("id", connector.id);
+    await db.from("sync_runs").update({ status: "concluida", itens_recebidos: received, itens_novos: newCount, concluida_em: finished, mensagem: neuro ? `Motor neuro-simbólico (${neuro.provider}): ${received} retornados em ${pagesRead} páginas; ${candidates.length} candidatos lidos pelo contexto (${neuro.stats.lidos} novos, ${neuro.stats.reaproveitados} reaproveitados, ${neuro.stats.com_itens} relidos com os itens${neuro.stats.sem_leitura ? ", " + neuro.stats.sem_leitura + " sem leitura no tempo" : ""}); ${normalizedItems.length} gravados com nota >= ${MIN_STORED_SCORE}; ${newCount} novos. ${progress(cursors)}. ${rateLimited ? "PNCP limitou as consultas; a varredura continua na próxima rodada" : scanComplete ? "Varredura completa concluída; a próxima rodada começa outra" : "A varredura continua na próxima rodada"}. Encerramento até ${dateFinal}.` : `${received} retornados em ${pagesRead} páginas; ${byRulesCount} com âncora do Mapa de termos e prazo aberto${sentToAi ? ", " + forTriage + " de " + sentToAi + " da área da saúde sem âncora confirmados pela leitura por contexto da IA" : ""}, gravados; ${newCount} novos. ${progress(cursors)}. ${rateLimited ? "PNCP limitou as consultas; a varredura continua na próxima rodada" : scanComplete ? "Varredura completa concluída; a próxima rodada começa outra" : "A varredura continua na próxima rodada"}. Encerramento até ${dateFinal}.` }).eq("id", run.id);
     return { runId: run.id, received, newCount, saved: rows.length, pagesRead, finishedAt: finished, scanComplete };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Falha inesperada na sincronização PNCP.";

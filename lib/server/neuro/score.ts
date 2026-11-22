@@ -22,7 +22,8 @@ import { containsTerm, termType } from "@/lib/server/scoring";
  * Módulo puro: sem banco e sem API. A similaridade vem pronta (pgvector) ou é calculada aqui com cosseno.
  */
 
-export const NEURO = {
+/** Pesos originais do PDF (seção 5). */
+export const NEURO_PDF = {
   semanticMax: 55,
   anchorUnit: 15,
   anchorMax: 25,
@@ -34,6 +35,31 @@ export const NEURO = {
   exclusionWithAnchor: 0.65,
   exclusionWithoutAnchor: 0.2,
 } as const;
+
+/**
+ * Pesos "semântico primeiro" (padrão desde 22/11/2026, pedido do Rafael: o contexto decide a entrada, a palavra
+ * exata só reforça). Mesma estrutura do PDF, com o semântico valendo até 80. Com o corte de gravação em 50, um
+ * edital entra só pelo contexto quando a aderência semântica é de 0,63 ou mais. RADAR_PESOS=pdf volta aos pesos do PDF.
+ */
+export const NEURO_SEMANTICO = {
+  semanticMax: 80,
+  anchorUnit: 12,
+  anchorMax: 15,
+  contextUnit: 5,
+  contextMax: 10,
+  relevantMin: 65,
+  relevantSimilarity: 0.72,
+  reviewMin: 45,
+  exclusionWithAnchor: 0.65,
+  exclusionWithoutAnchor: 0.2,
+} as const;
+
+export type NeuroWeights = { [K in keyof typeof NEURO_PDF]: number };
+export function neuroWeights(): NeuroWeights {
+  return (process.env.RADAR_PESOS || "").toLowerCase() === "pdf" ? NEURO_PDF : NEURO_SEMANTICO;
+}
+/** Compatibilidade: pesos em vigor no carregamento do módulo. */
+export const NEURO: NeuroWeights = neuroWeights();
 
 export type Decision = "relevante" | "revisar" | "descartar";
 export type NeuroTerm = { id?: string; termo: string; tipo: string | null; peso: number | null; grupo_vocabulario_id: string; embedding?: number[] | null };
@@ -89,7 +115,8 @@ export function itemSimilarity(item: NeuroItem, positives: NeuroTerm[], group: s
   return { value: clamp01(best), term: bestTerm };
 }
 
-export function decide(scoreFinal: number, hasAnchor: boolean, similarity: number, hasExclusion: boolean): Decision {
+export function decide(scoreFinal: number, hasAnchor: boolean, similarity: number, hasExclusion: boolean, w: NeuroWeights = neuroWeights()): Decision {
+  const NEURO = w;
   if (hasExclusion) return hasAnchor ? "revisar" : "descartar";
   if (scoreFinal >= NEURO.relevantMin && (hasAnchor || similarity >= NEURO.relevantSimilarity)) return "relevante";
   if (scoreFinal >= NEURO.reviewMin) return "revisar";
@@ -97,6 +124,7 @@ export function decide(scoreFinal: number, hasAnchor: boolean, similarity: numbe
 }
 
 export function evaluateItem(item: NeuroItem, groupTerms: NeuroTerm[], group: string): ItemEvaluation {
+  const NEURO = neuroWeights();
   const anchors = groupTerms.filter((term) => termType(term) === "ancora");
   const contexts = groupTerms.filter((term) => termType(term) === "contexto");
   const exclusions = groupTerms.filter((term) => termType(term) === "exclusao");
@@ -123,7 +151,7 @@ export function evaluateItem(item: NeuroItem, groupTerms: NeuroTerm[], group: st
     score_contexto: round1(context),
     score_bruto: round1(raw),
     score_final: scoreFinal,
-    decisao: decide(scoreFinal, hasAnchor, sim.value, hasExclusion),
+    decisao: decide(scoreFinal, hasAnchor, sim.value, hasExclusion, NEURO),
     ancoras_match: anchorHits.map((term) => term.termo),
     contextos_match: contextHits.map((term) => term.termo),
     exclusoes_match: exclusionHits.map((term) => term.termo),
@@ -136,7 +164,8 @@ const RANK: Record<Decision, number> = { relevante: 2, revisar: 1, descartar: 0 
 /** Edital × segmento: avalia todos os itens e fica com o melhor (decisão primeiro, nota depois). */
 export function evaluateSegment(items: NeuroItem[], terms: NeuroTerm[], group: string): SegmentEvaluation | null {
   const groupTerms = terms.filter((term) => term.grupo_vocabulario_id === group);
-  if (!items.length || !groupTerms.length) return null;
+  if (!items.length) return null;
+  if (!groupTerms.length && !items.some((item) => typeof item.similaridade?.[group] === "number" || item.embedding?.length)) return null;
   const evaluations = items.map((item) => evaluateItem(item, groupTerms, group));
   const best = evaluations.reduce((a, b) => (RANK[b.decisao] > RANK[a.decisao] || (RANK[b.decisao] === RANK[a.decisao] && b.score_final > a.score_final) ? b : a));
   return { ...best, grupo_vocabulario_id: group, melhor_item_id: best.item_id, itens_avaliados: evaluations.length, itens_relevantes: evaluations.filter((entry) => entry.decisao === "relevante").length };
