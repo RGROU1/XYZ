@@ -8,7 +8,9 @@ import { Err, REASONS, ST, ST_KEYS, brl, catOf, cv, days, fmtTs, setTriage, useR
 
 type Source = Record<string, any>;
 type Opportunity = { id: string; numero_edital: string; orgao: string; uf: string; municipio: string; objeto: string; valor_estimado: number | null; data_encerramento: string; segmento_principal_id: string | null; aderencia_percentual: number; termos_encontrados: string[] | null; evidencias_json: unknown; status_triagem: string; motivo_descarte?: string | null; triagem_atualizada_em?: string | null; fonte_json: Source | null };
-type Doc = { id: string; documento_nome: string; paginas: number | null };
+type Doc = { id: string; documento_nome: string; paginas: number | null; has_file?: boolean; url_origem?: string | null };
+/** Documento exibível: arquivo guardado no Radar (doc) ou publicado no PNCP (pncp). */
+type View = { key: string; name: string; meta: string; src: string; download: string; fallback: string | null };
 type Payload = { opportunity: Opportunity; documents: Doc[]; vocabulary?: Array<{ termo: string; grupo: string }> };
 type Citation = { document?: string; page?: number | null; endPage?: number | null; excerpt?: string };
 type PncpFile = { seq: number; name: string; type: string | null; publishedAt: string | null };
@@ -33,7 +35,7 @@ export default function EditalPage() {
   const { patchRow } = useRadar();
   const [payload, setPayload] = useState<Payload | null>(null);
   const [error, setError] = useState(""); const [loading, setLoading] = useState(true); const [rev, setRev] = useState(0);
-  const [files, setFiles] = useState<PncpFile[] | null>(null); const [filesError, setFilesError] = useState(""); const [active, setActive] = useState<number | null>(null);
+  const [files, setFiles] = useState<PncpFile[] | null>(null); const [filesError, setFilesError] = useState(""); const [active, setActive] = useState<string | null>(null);
   const [busy, setBusy] = useState(""); const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null); const [moved, setMoved] = useState(false);
   const [q, setQ] = useState(""); const [hits, setHits] = useState<SearchHit[] | null>(null); const [searched, setSearched] = useState("");
   const [answer, setAnswer] = useState(""); const [asked, setAsked] = useState(""); const [citations, setCitations] = useState<Citation[]>([]);
@@ -56,7 +58,7 @@ export default function EditalPage() {
     fetch(`/api/opportunities/${encodeURIComponent(id)}/files`, { signal: AbortSignal.timeout(45000) }).then(async (r) => { const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`); return b.files as PncpFile[]; })
       // Plano B: o servidor não alcançou o PNCP; o navegador (no Brasil) consulta a lista direto.
       .catch(async (serverError) => { const base = await pncpBase(id); if (!base) throw serverError; const r = await fetch(`${base}/arquivos`, { signal: AbortSignal.timeout(30000) }).catch(() => null); if (!r?.ok) throw serverError; setDirect(base); return parseFiles(await r.json()); })
-      .then((list) => { if (!alive) return; setFiles(list); const main = list.find((f) => /edital/i.test(`${f.type} ${f.name}`)) ?? list[0]; setActive(main ? main.seq : null); })
+      .then((list) => { if (!alive) return; setFiles(list); const main = list.find((f) => /edital/i.test(`${f.type} ${f.name}`)) ?? list[0]; setActive((cur) => cur ?? (main ? `pncp:${main.seq}` : null)); })
       .catch((e) => { if (alive) { setFiles([]); setFilesError(e instanceof Error && e.name === "TimeoutError" ? "O PNCP demorou mais de 45 segundos para responder." : e instanceof Error ? e.message : "Não foi possível listar os arquivos."); } });
     return () => { alive = false; };
   }, [id]);
@@ -75,7 +77,24 @@ export default function EditalPage() {
   const markTerms = useMemo(() => [...terms, ...vocabTerms], [terms, vocabTerms]);
   const extra = useMemo(() => counter ? vocabTerms.map((k) => ({ k, n: counter(k) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n) : null, [counter, vocabTerms]);
   const acc = useMemo(() => counter ? terms.map((k) => { const n = counter(k); return { k, n }; }) : null, [counter, terms]);
-  const file = files?.find((f) => f.seq === active) ?? null;
+  const stored = useMemo<View[]>(() => (payload?.documents ?? []).filter((d) => d.has_file).map((d) => ({ key: `doc:${d.id}`, name: d.documento_nome, meta: `Guardado no Radar${d.paginas ? ` · ${d.paginas} páginas` : ""}`, src: `/api/opportunities/${encodeURIComponent(id)}/documents/${d.id}`, download: `/api/opportunities/${encodeURIComponent(id)}/documents/${d.id}?download=1`, fallback: null })), [payload, id]);
+  const fromPncp = useMemo<View[]>(() => (files ?? []).map((f) => ({ key: `pncp:${f.seq}`, name: f.name, meta: [f.type, f.publishedAt ? `publicado no PNCP em ${pncpDate(f.publishedAt).slice(0, 10)}` : null].filter(Boolean).join(" · "), src: `/api/opportunities/${encodeURIComponent(id)}/files/${f.seq}`, download: direct ? `${direct}/arquivos/${f.seq}` : `/api/opportunities/${encodeURIComponent(id)}/files/${f.seq}?download=1`, fallback: pncpBaseOf(payload?.opportunity) ? `${pncpBaseOf(payload?.opportunity)}/arquivos/${f.seq}` : null })), [files, id, direct, payload]);
+  const views = useMemo(() => [...stored, ...fromPncp], [stored, fromPncp]);
+  const file = views.find((v) => v.key === active) ?? (files !== null ? views[0] : stored[0]) ?? null;
+  async function upload(picked: File | undefined) {
+    if (!picked) return; setBusy("up"); setNotice(null);
+    try {
+      const prep = await fetch(`/api/opportunities/${encodeURIComponent(id)}/upload`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: picked.name, size: picked.size }) });
+      const p = await prep.json(); if (!prep.ok || p.error) throw new Error(p.error || `Falha HTTP ${prep.status}`);
+      const put = await fetch(p.signedUrl, { method: "PUT", headers: { "content-type": p.contentType, "x-upsert": "true" }, body: picked });
+      if (!put.ok) throw new Error(`O armazenamento recusou o arquivo (HTTP ${put.status}).`);
+      const done = await fetch(`/api/opportunities/${encodeURIComponent(id)}/upload/complete`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: p.path, name: picked.name }) });
+      const d = await done.json(); if (!done.ok || d.error) throw new Error(d.error || `Falha HTTP ${done.status}`);
+      await load(true); setActive(`doc:${d.id}`); setCounter(null);
+      setNotice({ ok: true, text: `Edital guardado no Radar: ${d.pages || "?"} páginas lidas. Já pode buscar termos, resumir e perguntar.` });
+      mirror.current?.scrollIntoView({ block: "start" });
+    } catch (e) { setNotice({ ok: false, text: e instanceof Error ? e.message : "Não foi possível enviar o arquivo." }); } finally { setBusy(""); }
+  }
   const pncpPage = useMemo(() => { const m = String(o?.fonte_json?.numeroControlePNCP || "").match(/^(\d{14})-\d-(\d+)\/(\d{4})$/); return m ? `https://pncp.gov.br/app/editais/${m[1]}/${m[3]}/${Number(m[2])}` : null; }, [o]);
 
   async function status(s: string, motivo = "") {
@@ -127,8 +146,10 @@ export default function EditalPage() {
         {st === "descartada" && <div className="reasons"><span>Motivo do descarte:</span>{REASONS.map((r) => <button key={r} className="chip" type="button" aria-pressed={o.motivo_descarte === r} onClick={() => void status("descartada", r)}>{r}</button>)}</div>}
       </div>
       <div className="dlbl">Arquivos publicados no PNCP</div>
-      {files === null ? <p className="sub">Consultando o PNCP…</p> : !files.length ? <p className="sub">{filesError || "O PNCP não lista arquivos para esta compra."}{pncpPage && <> <a href={pncpPage} target="_blank" rel="noreferrer">Abrir esta compra no portal do PNCP</a>.</>}</p> :
-        <div className="files">{files.map((f) => <div className="file" key={f.seq} style={f.seq === active ? { borderColor: "var(--cc,var(--brand))" } : undefined}>{DOC}<div><b>{f.name}</b><small>{[f.type, f.publishedAt ? `publicado em ${pncpDate(f.publishedAt).slice(0, 10)}` : null].filter(Boolean).join(" · ")}</small></div><button className="btn small" type="button" onClick={() => { setActive(f.seq); setCounter(null); mirror.current?.scrollIntoView({ block: "start" }); }}>Ver documento</button><a className="btn small" href={direct ? `${direct}/arquivos/${f.seq}` : `/api/opportunities/${encodeURIComponent(id)}/files/${f.seq}?download=1`}>Baixar</a></div>)}</div>}
+      {views.length > 0 && <div className="files">{views.map((v) => <div className="file" key={v.key} style={v.key === file?.key ? { borderColor: "var(--cc,var(--brand))" } : undefined}>{DOC}<div><b>{v.name}</b><small>{v.meta}</small></div><button className="btn small" type="button" onClick={() => { setActive(v.key); setCounter(null); mirror.current?.scrollIntoView({ block: "start" }); }}>Ver documento</button><a className="btn small" href={v.download}>Baixar</a></div>)}</div>}
+      {files === null ? <p className="sub">Consultando o PNCP…</p> : !files.length && <p className="sub">{filesError || "O PNCP não lista arquivos para esta compra."}</p>}
+      {!fromPncp.length && <div className="upl"><p className="sub" style={{ margin: "6px 0" }}>{stored.length ? "Pode enviar outro arquivo deste edital, se quiser." : "Sem o arquivo do PNCP, envie o PDF do edital: baixe no portal do PNCP e escolha o arquivo aqui. O Radar guarda, marca os termos e responde perguntas sobre ele."}</p>
+        <div className="head-actions">{pncpPage && <a className="btn small" href={pncpPage} target="_blank" rel="noreferrer">1. Abrir no portal do PNCP</a>}<label className="btn small primary" style={{ cursor: busy ? "wait" : "pointer" }}>{busy === "up" ? "Enviando e lendo…" : pncpPage ? "2. Enviar o PDF do edital" : "Enviar o PDF do edital"}<input type="file" accept=".pdf,.docx,application/pdf" hidden disabled={Boolean(busy)} onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }}/></label></div></div>}
     </div>
     {notice && <div className={notice.ok ? "okmsg" : "err"} role="status">{notice.text}</div>}
 
@@ -159,8 +180,8 @@ export default function EditalPage() {
     </div>
 
     <div className="mirror" ref={mirror}>
-      {file ? <PdfViewer ref={viewer} key={file.seq} src={`/api/opportunities/${encodeURIComponent(id)}/files/${file.seq}`} fallbackSrc={pncpBaseOf(o) ? `${pncpBaseOf(o)}/arquivos/${file.seq}` : null} downloadHref={`/api/opportunities/${encodeURIComponent(id)}/files/${file.seq}?download=1`} title={`${file.name} · ${o.orgao}`} terms={markTerms} evidence={evidenceTexts} onReady={(count) => setCounter(() => count)}/>
-        : files && <div className="card empty"><b>Documento indisponível</b><br/>{filesError || "O PNCP não publicou arquivos para esta compra."}</div>}
+      {file ? <PdfViewer ref={viewer} key={file.key} src={file.src} fallbackSrc={file.fallback} downloadHref={file.download} title={`${file.name} · ${o.orgao}`} terms={markTerms} evidence={evidenceTexts} onReady={(count) => setCounter(() => count)}/>
+        : files && <div className="card empty"><b>Documento ainda não disponível</b><br/>{filesError ? "O PNCP não entregou o arquivo ao Radar. Use o botão “Enviar o PDF do edital” acima." : "O PNCP não publicou arquivos para esta compra."}</div>}
     </div>
   </section>;
 }
