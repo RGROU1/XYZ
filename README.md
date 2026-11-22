@@ -1,515 +1,497 @@
 # Radar de Licitações SisnacMed
 
-Painel web que lê as licitações abertas no Portal Nacional de Contratações Públicas (PNCP), identifica as que interessam aos sete segmentos de negócio da SisnacMed e entrega à equipe comercial uma lista priorizada, com a nota de aderência explicada, o edital original para leitura e um assistente de IA que resume o edital e responde perguntas com citação da página.
+**Documento técnico do sistema**
 
-> **Para quem vai instalar:** o passo a passo completo de instalação, do fork à primeira coleta, está em [docs/ENTREGA-TI.md](docs/ENTREGA-TI.md). Este README explica o produto, a arquitetura e o algoritmo.
+O Radar de Licitações é o sistema de inteligência comercial da SisnacMed para o mercado de compras públicas. Ele monitora as contratações publicadas no Portal Nacional de Contratações Públicas (PNCP), identifica por compreensão de contexto as que correspondem ao portfólio da empresa e as apresenta à equipe comercial com a justificativa da classificação, o edital original e uma camada de análise documental assistida por inteligência artificial.
+
+Este documento descreve o problema de negócio que originou o sistema, as decisões de concepção, a arquitetura, a metodologia de classificação neuro-simbólica, o modelo de dados, a implantação, a operação e as limitações conhecidas.
 
 ## Sumário
 
-1. [Objetivo e escopo](#1-objetivo-e-escopo)
-2. [Funcionalidades](#2-funcionalidades)
-3. [Arquitetura](#3-arquitetura)
-4. [Fluxo de coleta](#4-fluxo-de-coleta)
-5. [Algoritmo de Inteligência Artificial Neuro-Simbólica](#5-algoritmo-de-inteligência-artificial-neuro-simbólica)
-6. [Motor de regras (modo alternativo)](#6-motor-de-regras-modo-alternativo)
-7. [Leitura dos anexos com IA](#7-leitura-dos-anexos-com-ia)
-8. [Modelo de dados](#8-modelo-de-dados)
-9. [Rotas da API](#9-rotas-da-api)
-10. [Variáveis de ambiente](#10-variáveis-de-ambiente)
-11. [Instalação local](#11-instalação-local)
-12. [Banco de dados: scripts em ordem](#12-banco-de-dados-scripts-em-ordem)
-13. [Deploy](#13-deploy)
-14. [Operação](#14-operação)
-15. [Testes e verificações](#15-testes-e-verificações)
-16. [Segurança](#16-segurança)
-17. [Limitações conhecidas](#17-limitações-conhecidas)
-18. [Estrutura de pastas](#18-estrutura-de-pastas)
+1. [Sumário executivo](#1-sumário-executivo)
+2. [Contexto e problema de negócio](#2-contexto-e-problema-de-negócio)
+3. [Objetivos e escopo](#3-objetivos-e-escopo)
+4. [Visão funcional](#4-visão-funcional)
+5. [Arquitetura](#5-arquitetura)
+6. [Aquisição de dados](#6-aquisição-de-dados)
+7. [Metodologia de classificação: Inteligência Artificial Neuro-Simbólica](#7-metodologia-de-classificação-inteligência-artificial-neuro-simbólica)
+8. [Análise documental do edital](#8-análise-documental-do-edital)
+9. [Modelo de dados](#9-modelo-de-dados)
+10. [Interfaces de programação](#10-interfaces-de-programação)
+11. [Parâmetros de configuração](#11-parâmetros-de-configuração)
+12. [Implantação](#12-implantação)
+13. [Operação e manutenção](#13-operação-e-manutenção)
+14. [Garantia de qualidade](#14-garantia-de-qualidade)
+15. [Segurança](#15-segurança)
+16. [Limitações e evolução](#16-limitações-e-evolução)
+17. [Organização do código](#17-organização-do-código)
 
 ---
 
-## 1. Objetivo e escopo
+## 1. Sumário executivo
 
-A equipe comercial da SisnacMed procura editais públicos de equipamentos e insumos hospitalares. A busca manual por palavra-chave em portais é lenta e deixa passar editais que descrevem o produto com outras palavras. O Radar automatiza essa busca: lê todas as contratações com proposta aberta no PNCP, classifica cada uma contra os sete segmentos e grava apenas as que têm aderência suficiente.
+| Dimensão | Definição |
+|---|---|
+| Finalidade | Identificar, entre todas as contratações públicas com proposta aberta no país, as que correspondem aos sete segmentos de negócio da SisnacMed |
+| Fonte | PNCP, API pública de consulta |
+| Critério de entrada | Decisão do motor neuro-simbólico: **relevante** ou **revisar**. Editais classificados como **descartar** não são armazenados |
+| Método | Leitura semântica do objeto e dos itens da contratação por modelo de linguagem, confrontada com perfis descritivos de cada segmento, complementada por regras simbólicas de reforço e veto |
+| Periodicidade | Coleta semanal automática (segunda-feira, 6h, horário de Brasília), executada em lotes encadeados, e coleta sob demanda |
+| Plataforma | Next.js e TypeScript na Vercel (região São Paulo), PostgreSQL no Supabase com pgvector e armazenamento de arquivos, API do Claude (Anthropic) |
+| Explicabilidade | Cada classificação registra a nota de cada segmento, suas parcelas, a regra aplicada e a justificativa textual do modelo |
 
-**Segmentos cobertos** (id usado no código e no banco entre parênteses):
+## 2. Contexto e problema de negócio
 
-| Segmento | id | O que a SisnacMed vende |
+A SisnacMed atua em sete linhas de equipamentos e insumos hospitalares, vendidas em grande parte a hospitais e secretarias de saúde por meio de licitação. O volume de contratações publicadas no PNCP é da ordem de dezenas de milhares por quinzena, e a parcela pertinente ao portfólio da empresa é pequena e dispersa entre modalidades, órgãos e estados.
+
+A prática anterior consistia em buscas manuais por palavra-chave em portais de compras. Esse método apresenta três deficiências estruturais:
+
+1. **Baixa cobertura (falso negativo).** O comprador público descreve o mesmo produto de formas diversas. Um "carrinho fechado para transporte de dietas até o leito" é um carro térmico hospitalar, mas não contém essa expressão. A busca literal não o encontra.
+2. **Baixa precisão (falso positivo).** Termos amplos como "refeição", "resíduo" ou "infusão" aparecem em contratações de serviço (fornecimento de refeições prontas, coleta terceirizada de resíduos) que não correspondem ao que a empresa vende.
+3. **Custo operacional.** A leitura e a triagem manual de centenas de resultados por semana consomem tempo da equipe comercial e atrasam a preparação de propostas.
+
+O Radar foi concebido para substituir a busca literal por uma classificação baseada em **compreensão de contexto**, mantendo o conhecimento comercial da equipe como componente explícito, auditável e editável do processo.
+
+## 3. Objetivos e escopo
+
+### Objetivos
+
+- Varrer integralmente as contratações com proposta aberta no PNCP, nas modalidades relevantes, sem depender de lista de palavras-chave.
+- Classificar cada contratação por segmento com critério consistente, explicável e calibrado para privilegiar a cobertura sem inundar a equipe com ruído.
+- Concentrar em um único ambiente a triagem comercial, a leitura do edital e a análise documental.
+- Permitir que a equipe comercial ajuste o conhecimento do sistema (vocabulário e perfis) sem alteração de código.
+
+### Segmentos de negócio
+
+| Segmento | Identificador | Portfólio |
 |---|---|---|
-| Cozinha Hospitalar | `cozinha` | Carros térmicos, distribuição e manutenção de temperatura de refeições (linha Burlodge), louças hospitalares |
+| Cozinha Hospitalar | `cozinha` | Carros térmicos e sistemas de distribuição e manutenção de temperatura de refeições (linha Burlodge), louças hospitalares |
 | Dispensários Eletrônicos | `dispensarios` | Dispensários automatizados de medicamentos e materiais, rastreabilidade |
 | Enfermagem | `enfermagem` | Localizador de veias (Easy Vein), triturador de comprimidos (Easy Crusher) |
 | Infusões | `infusoes` | Linha Kapsam para infusão, quimioterapia e nutrição parenteral |
-| Unitarizadora | `unitarizadora` | Máquinas de unitarização e fracionamento de medicamentos (fabricação própria) |
+| Unitarizadora | `unitarizadora` | Equipamentos de unitarização e fracionamento de medicamentos (fabricação própria) |
 | Insumos | `insumos` | Materiais e insumos para farmácia e logística hospitalar |
-| RSS Ambiental | `rss` | Equipamentos de tratamento de resíduos de serviço de saúde no local (linha Celitron) |
+| RSS Ambiental | `rss` | Equipamentos de tratamento de resíduos de serviço de saúde no local de geração (linha Celitron) |
 
-**Fora do escopo:** login e perfis de usuário (o painel é público por decisão de negócio), envio de propostas, acompanhamento de resultado de pregão, outras fontes além do PNCP.
+### Fora do escopo
 
-## 2. Funcionalidades
+Controle de acesso por usuário (o painel é de acesso aberto por decisão de negócio), elaboração e envio de propostas, acompanhamento de resultado de certames e fontes de dados distintas do PNCP.
 
-| Tela | Rota | Função |
+## 4. Visão funcional
+
+| Módulo | Rota | Função |
 |---|---|---|
-| Visão geral | `/` | Indicadores, gráfico por segmento e faixa de aderência, agenda de encerramentos, mapa por estado e lista dos editais de maior aderência |
-| Oportunidades | `/oportunidades` | Lista de todos os editais gravados, da maior para a menor aderência, com filtros de texto, região, UF, segmento, status de triagem e prazo de encerramento |
-| Detalhe do edital | `/oportunidades/[id]` | Dados do PNCP, nota e explicação por segmento, triagem, arquivos publicados, leitor do PDF/DOCX original com os termos marcados, busca no documento, resumo e perguntas com IA |
-| Triagem | `/triagem` | Quadro com quatro colunas (Novas, Em análise, Aprovadas, Descartadas). O descarte pede motivo |
-| Mapa de termos | `/inteligencia` | Cadastro, importação (CSV, XLSX, TXT, PDF), ativação e exclusão do vocabulário por segmento. Botão **Recalcular aderência** |
-| Conectores | `/conectores` | Estado do PNCP, do banco e da IA, histórico de coletas e botão de coleta manual |
-| Settings | `/settings` | Links de acesso (GitHub, Supabase, Vercel) e a metodologia do Radar |
+| Visão geral | `/` | Indicadores consolidados, distribuição por segmento e faixa, agenda de encerramentos e mapa por unidade federativa |
+| Oportunidades | `/oportunidades` | Relação dos editais classificados, ordenada por aderência, com filtros por texto, região, UF, segmento, situação de triagem e prazo |
+| Detalhe do edital | `/oportunidades/[id]` | Dados da contratação, classificação por segmento com justificativa, triagem, documentos publicados, leitor do documento original com marcação de termos, resumo e consulta ao edital por IA |
+| Triagem | `/triagem` | Quadro de acompanhamento em quatro estágios: novas, em análise, aprovadas e descartadas (com motivo) |
+| Mapa de termos | `/inteligencia` | Manutenção do vocabulário simbólico por segmento: inclusão, importação, ativação, peso e tipo |
+| Conectores | `/conectores` | Estado das integrações (PNCP, banco, IA), histórico de coletas e acionamento de coleta sob demanda |
+| Configurações | `/settings` | Referências de acesso ao código, ao banco e à hospedagem, e descrição da metodologia |
 
-## 3. Arquitetura
+## 5. Arquitetura
 
 ```
-                    ┌──────────────────────────────┐
-  Vercel Cron  ───► │  Next.js 16 (App Router)     │ ───► PNCP (API pública de consulta)
-  (segunda 6h)      │  Páginas React + rotas /api  │ ───► API do Claude (Anthropic)
-  Navegador    ───► │  Node.js 22, hospedado na    │
-                    │  Vercel                      │ ───► Supabase (PostgreSQL + pgvector + Storage)
-                    └──────────────────────────────┘
+                        ┌───────────────────────────────────┐
+  Vercel Cron  ───────► │  Aplicação Next.js 16             │ ───► PNCP (API pública de consulta)
+  (semanal)             │  interface React + API /api       │ ───► API do Claude (Anthropic)
+  Navegador    ───────► │  Node.js 22 · Vercel, região gru1 │ ───► Supabase
+                        └───────────────────────────────────┘      PostgreSQL + pgvector + Storage
 ```
 
-| Camada | Tecnologia | Papel |
+| Camada | Tecnologia | Responsabilidade |
 |---|---|---|
-| Interface e API | Next.js 16, React 19, TypeScript 5.9 | Telas e rotas de API no mesmo projeto. Gráficos com Recharts, ícones com lucide-react |
-| Leitor de documentos | pdfjs-dist 4.10 (PDF), mammoth (DOCX) | Mostra o edital original no navegador, com termos marcados |
-| Hospedagem | Vercel | Deploy automático a cada merge na `main`, preview a cada pull request, Vercel Cron para a coleta semanal |
-| Banco | Supabase (PostgreSQL 15+, extensões `pgcrypto` e `vector`) | Licitações, segmentos, vocabulário, avaliações, itens, documentos e histórico de coletas |
-| Arquivos | Supabase Storage, bucket privado `licitacoes` | Cópia dos anexos baixados do PNCP para leitura pela IA |
-| IA | API do Claude (Anthropic) | Leitura semântica dos editais (Claude Haiku 5.5) e leitura dos anexos (Claude Opus 5.5) |
-| Fonte de dados | PNCP | Contratações com proposta aberta, itens e arquivos de cada compra. Rotas verificadas em [docs/PNCP.md](docs/PNCP.md) |
+| Aplicação | Next.js 16 (App Router), React 19, TypeScript 5.9 | Interface e API no mesmo projeto. Gráficos em Recharts |
+| Visualização de documentos | pdfjs-dist 4.10 (PDF), mammoth (DOCX) | Renderização do edital no navegador com marcação de termos |
+| Execução | Vercel, região `gru1` (São Paulo) | Publicação contínua a partir da branch `main`, ambientes de pré-visualização por pull request e agendamento da coleta. A região próxima ao PNCP reduz latência e falhas de rede na consulta ao portal |
+| Persistência | Supabase: PostgreSQL com extensões `pgcrypto` e `vector` | Contratações, segmentos, vocabulário, avaliações, itens, documentos e histórico de coletas |
+| Arquivos | Supabase Storage, bucket privado `licitacoes` | Cópia dos documentos do edital, obtidos do PNCP ou enviados pela equipe |
+| Inteligência artificial | API do Claude | Leitura semântica para classificação (Claude Haiku 5.5) e análise documental (Claude Opus 5.5) |
 
-O navegador nunca fala direto com o Supabase nem com a Anthropic. Todas as chaves ficam nas variáveis de ambiente do servidor, e o banco é acessado só pelas rotas `/api`, com a chave `service_role`.
+**Princípio de isolamento:** o navegador não acessa diretamente o banco nem a API de IA. Todas as credenciais residem em variáveis de ambiente do servidor, e o banco é acessado exclusivamente pela API da aplicação com a credencial de serviço.
 
-## 4. Fluxo de coleta
+## 6. Aquisição de dados
 
-A coleta roda **uma vez por semana, toda segunda-feira às 6h (horário de Brasília)**, configurada em `vercel.json` (`0 9 * * 1`, em UTC). Também pode ser disparada pelo botão **Sincronizar agora** em Conectores.
+### 6.1 Origem e recorte
 
-### 4.1 O que é lido
-
-- **Rota:** `GET https://pncp.gov.br/api/consulta/v1/contratacoes/proposta`, 50 registros por página.
-- **Janela:** editais com encerramento de proposta nos próximos **15 dias** (`SEARCH_HORIZON_DAYS`).
-- **Modalidades:** 6 Pregão eletrônico, 8 Dispensa, 4 Concorrência eletrônica, 7 Pregão presencial e 5 Concorrência presencial. Credenciamento fica de fora, porque quase sempre é contratação de serviço.
-- **Ordem:** da última página para a primeira, para priorizar as publicações mais recentes.
-- **Ritmo:** uma página por vez, com pausa de 1,2 s, e até 4 tentativas por página quando o PNCP responde HTTP 429 (limite de consultas) ou 5xx, respeitando o cabeçalho `Retry-After`.
-
-### 4.2 Lotes encadeados
-
-Uma função na Vercel tem limite de 300 s. A varredura completa do PNCP passa disso, então a coleta é dividida em **lotes**:
-
-1. O Vercel Cron chama `GET /api/scheduled/ingestion` (sem parâmetro `lote`). Isso inicia uma varredura nova.
-2. Cada lote lê páginas do PNCP por cerca de 2 minutos, classifica o que leu e grava.
-3. O ponto de parada (página atual de cada modalidade) fica em `conectores_fonte.config_json.cursors`.
-4. Se a varredura não terminou, o lote chama o próximo (`/api/scheduled/ingestion?lote=N+1`) depois de 20 s, autenticado com o mesmo `CRON_SECRET`.
-5. A cadeia termina quando todas as modalidades foram lidas ou ao atingir `RADAR_MAX_LOTES` (padrão 40). O último lote recalcula a base.
-
-Se um lote falha (PNCP fora do ar, por exemplo), o próximo lote tenta de novo, dentro do mesmo teto. Uma varredura que não termina em 7 dias recomeça do zero. Só pode existir uma coleta em execução por vez (índice único em `sync_runs`).
-
-### 4.3 Corte de gravação
-
-Só entra na base o edital com **nota final maior ou igual a 50** (`RADAR_CORTE_MINIMO`) e decisão diferente de "descartar". Editais abaixo do corte não são gravados. Os que já estão na base mantêm o status de triagem quando reaparecem numa coleta.
-
-## 5. Algoritmo de Inteligência Artificial Neuro-Simbólica
-
-O motor principal do Radar combina duas formas de raciocínio:
-
-- **Camada neural (semântica):** um modelo de linguagem lê o edital e julga, pelo sentido, se ele compra o que um segmento vende. Ela entende sinônimos, descrições indiretas e nomes comerciais, que uma busca por palavra exata não pega.
-- **Camada simbólica (regras explícitas):** o vocabulário controlado do Mapa de termos, editado pela equipe comercial, reforça a nota quando o produto aparece escrito e derruba a nota quando aparece uma armadilha conhecida.
-
-A ideia central: **o sentido decide a entrada; a palavra exata só reforça ou veta.** Um edital de "carrinho fechado para levar dietas aos leitos" entra no segmento Cozinha mesmo sem a expressão "carro térmico". Um edital de "serviço de refeição pronta" não entra, mesmo contendo a palavra "refeição".
-
-Código: `lib/server/neuro/` (`semantic.ts`, `score.ts`, `ingest.ts`, `segment-profiles.ts`, `embeddings.ts`), chamado por `lib/server/ingestion.ts`.
-
-### 5.1 Visão geral do pipeline
-
-```
-PNCP ──► 1. Pré-filtro ──► 2. Leitura semântica ──► 3. Zona cinzenta ──► 4. Camada simbólica ──► 5. Decisão ──► 6. Gravação
-         (sem custo)       (Claude, nota 0 a 1      (baixa os itens      (âncora, contexto,      (relevante,    (corte >= 50
-                            por segmento)            e relê)              exclusão)               revisar,       e explicação)
-                                                                                                  descartar)
-```
-
-### 5.2 Etapa 1: pré-filtro
-
-Antes de gastar IA, cada edital passa por um filtro barato, sem modelo (`passesHealthGate` em `lib/server/cascade/context-triage.ts`). Segue para a leitura semântica o edital que:
-
-- tem prazo de proposta ainda aberto, **e**
-- mostra algum sinal da área da saúde no objeto (hospital, saúde, UBS, UPA, farmácia, medicamento, enfermagem, leito, esterilização, infusão, resíduo, nutrição, dieta, refeição, laboratório e outros), **ou** já contém um termo âncora do Mapa de termos.
-
-A lista é larga de propósito: mandar um edital a mais para a IA custa centavos; cortar um edital bom significa perder uma venda. Obras, combustível, material de escritório e similares param aqui.
-
-Por lote, a leitura de páginas do PNCP para quando já há 600 editais da saúde com prazo aberto (`RADAR_NEURO_POR_LOTE`); o restante fica para o lote seguinte.
-
-### 5.3 Etapa 2: leitura semântica (camada neural)
-
-Cada edital é lido pelo **Claude Haiku 5.5** (`RADAR_SEMANTICA_MODELO`), em grupos de 30 editais por chamada, até 6 chamadas em paralelo.
-
-**O que o modelo recebe:**
-
-1. **Perfis semânticos dos 7 segmentos.** Cada perfil tem duas listas:
-   - *positivos*: o que o segmento compra, descrito em linguagem natural (missão no hospital, como o produto aparece em editais, nomes de equipamentos e modelos, narrativa de cada termo).
-   - *negativos*: armadilhas, ou seja, o que parece mas não é do ramo (por exemplo, para RSS: "serviço terceirizado de coleta e destinação final de resíduos", porque a SisnacMed vende o equipamento de tratamento, não o serviço de coleta).
-
-   Os perfis vêm de duas fontes, somadas sem repetição (`buildProfiles`):
-   - **319 contextos fixos** em `lib/server/neuro/segment-profiles.ts`, escritos com a equipe comercial (cozinha 58, infusões 51, enfermagem 50, dispensários 46, unitarizadora 43, RSS 36, insumos 35).
-   - **Todos os termos ativos do Mapa de termos**, no formato "TERMO: observação/narrativa", lidos do banco a cada coleta. Termos de exclusão viram negativos; âncoras e contextos viram positivos. Assim, quando a equipe cadastra um termo novo, a leitura semântica passa a considerá-lo na coleta seguinte, sem mudança de código.
-
-2. **Uma rubrica fixa de calibração**, para que a nota tenha o mesmo significado em todas as leituras:
-
-   | Aderência | Significado |
-   |---|---|
-   | 0,90 a 1,00 | O edital compra claramente o produto central do segmento |
-   | 0,70 a 0,85 | Compra o produto do segmento entre outros itens, ou lote de equipamentos com o produto explícito |
-   | 0,55 a 0,65 | Provável: descrição genérica de equipamentos/insumos hospitalares compatível, itens não detalhados |
-   | 0,30 a 0,50 | Possível, sinal fraco (ambiente hospitalar compatível, sem indicação do produto) |
-   | abaixo de 0,30 | Não é do segmento (não é listado) |
-
-   Se o edital cai numa armadilha do segmento, a aderência a esse segmento fica em no máximo 0,20. A instrução pede que o modelo seja conservador: a maioria dos editais públicos não é do ramo.
-
-3. **O texto do edital**: objeto da compra e informação complementar do PNCP (até 2.500 caracteres), marcado como dado e não como instrução, para evitar que um texto de edital altere o comportamento do modelo.
-
-**O que o modelo devolve**, por uma ferramenta estruturada (`registrar_aderencia`): para cada edital, a lista de segmentos com aderência de 0 a 1 e um **motivo** em uma frase. A resposta é validada (`parseSemantic`): ids desconhecidos, segmentos fora da lista e números inválidos são descartados, e os valores são limitados entre 0 e 1.
-
-**Custo e reaproveitamento:**
-- Os perfis vão no prompt de sistema com cache de prompt: a primeira chamada da coleta grava o cache e as seguintes pagam cerca de 10% do custo dessa parte.
-- O veredito fica gravado com o edital. Se o mesmo edital volta numa coleta posterior, o veredito anterior é reaproveitado e o edital não é lido de novo.
-- Falhas da API não derrubam a coleta: depois de 4 falhas o motor para de chamar a IA naquele lote e segue com o que tem (ver 5.7).
-
-### 5.4 Etapa 3: zona cinzenta e leitura dos itens
-
-Muitos editais têm objeto vago ("aquisição de equipamentos hospitalares") e só revelam o produto na lista de itens. Quando a melhor aderência de um edital fica entre **0,30 e 0,63** (`GRAY_ZONE`), o motor:
-
-1. baixa os itens da compra no PNCP: `GET https://pncp.gov.br/api/pncp/v1/orgaos/{cnpj}/compras/{ano}/{sequencial}/itens` (até 40 editais por lote, `RADAR_ITENS_POR_LOTE`, em ordem de maior aderência);
-2. anexa ao texto até 40 itens ("Item 3: carro térmico com compartimento quente e frio...");
-3. pede uma segunda leitura semântica. **A segunda leitura prevalece**, porque viu mais informação. O motivo recebe o complemento "(lidos os itens do edital)".
-
-Os itens baixados ficam gravados em `licitacoes_itens`.
-
-### 5.5 Etapa 4: camada simbólica (Mapa de termos)
-
-Para cada segmento, o motor procura no texto (objeto + itens) os termos ativos do Mapa de termos daquele segmento. A comparação ignora acento, maiúsculas, hífen e pontuação, e aceita singular e plural ("seringa" encontra "seringas"; função `containsTerm` em `lib/server/scoring.ts`).
-
-Cada termo tem um **tipo** e um **peso** (0,01 a 9,99; padrão 1):
-
-| Tipo | Papel | Contribuição na nota |
+| Parâmetro | Valor | Fundamento |
 |---|---|---|
-| **Âncora** | Prova que o edital pede o produto (ex.: "CARRO TÉRMICO", "UNITARIZADORA") | soma de pesos × 12, até **+15** |
-| **Contexto** | Reforça, mas sozinho não prova (ex.: "DISTRIBUIÇÃO DE DIETAS") | soma de pesos × 5, até **+10** |
-| **Exclusão** | Armadilha conhecida (ex.: "COLETA E DESTINAÇÃO FINAL") | multiplica a nota (ver 5.6) |
-| **Genérico** | Termo amplo, usado só pelo motor de regras | não soma no motor neuro-simbólico |
+| Serviço | `GET https://pncp.gov.br/api/consulta/v1/contratacoes/proposta` | Retorna apenas contratações com recebimento de proposta em aberto |
+| Janela | Encerramento de proposta nos 15 dias seguintes | Prazo compatível com a preparação de proposta e com a periodicidade semanal |
+| Modalidades | Pregão eletrônico (6), Dispensa (8), Concorrência eletrônica (4), Pregão presencial (7), Concorrência presencial (5) | Credenciamento é excluído por tratar majoritariamente de serviços |
+| Paginação | 50 registros por página, da última para a primeira | Prioriza as publicações mais recentes |
+| Resiliência | Até 4 tentativas por página em respostas 429 e 5xx, com respeito ao cabeçalho `Retry-After`; pausa de 1,2 s entre páginas | O PNCP aplica limite de requisições e apresenta instabilidade |
 
-Um termo com peso 0,5 conta meia âncora; peso 2 conta duas.
+Rotas complementares do PNCP utilizadas: itens da compra (`/api/pncp/v1/orgaos/{cnpj}/compras/{ano}/{sequencial}/itens`) e documentos publicados (`/pncp-api/v1/orgaos/{cnpj}/compras/{ano}/{sequencial}/arquivos`, com endereço alternativo `/api/pncp/v1/...`). Detalhes e evidências de contrato em [docs/PNCP.md](docs/PNCP.md).
 
-### 5.6 Etapa 5: composição da nota e decisão
+### 6.2 Execução em lotes encadeados
+
+A varredura completa do PNCP excede o tempo máximo de uma função de servidor (300 s). A coleta é, portanto, dividida em lotes:
+
+- O agendador da Vercel aciona `GET /api/scheduled/ingestion` toda segunda-feira às 9h UTC (`vercel.json`), o que inicia uma varredura nova.
+- Cada lote lê páginas do PNCP por aproximadamente dois minutos, classifica o conteúdo lido e persiste o resultado. O ponto de continuidade de cada modalidade é registrado em `conectores_fonte.config_json`.
+- Enquanto a varredura não termina, cada lote aciona o seguinte no domínio de produção, autenticado com o segredo de agendamento, até o limite de 40 lotes (`RADAR_MAX_LOTES`).
+- O último lote recalcula a base classificada pelo motor de regras (seção 7.8).
+
+Uma varredura não concluída em sete dias é reiniciada. Um índice único em `sync_runs` impede execuções simultâneas.
+
+### 6.3 Critério de persistência
+
+É armazenado o edital cuja melhor avaliação por segmento resulta em **relevante** ou **revisar**. Não há corte percentual adicional: a decisão do motor é o critério de entrada. Editais classificados como **descartar** não são gravados. Editais já existentes preservam a situação de triagem quando reaparecem em coletas posteriores.
+
+## 7. Metodologia de classificação: Inteligência Artificial Neuro-Simbólica
+
+### 7.1 Fundamento
+
+A classificação combina dois paradigmas complementares de inteligência artificial:
+
+- **Componente neural (subsimbólico).** Um modelo de linguagem de grande porte interpreta o texto da contratação e estima, pelo significado, o grau de correspondência com cada segmento. Esse componente reconhece sinônimos, perífrases, descrições funcionais e nomes comerciais, resolvendo o problema de cobertura da busca literal.
+- **Componente simbólico.** Um vocabulário controlado, mantido pela equipe comercial, expressa conhecimento explícito sob a forma de regras: termos que confirmam o produto, termos que o reforçam e termos que caracterizam contratações a evitar. Esse componente confere controle, previsibilidade e auditabilidade à decisão.
+
+O princípio de projeto é que **o contexto decide e o termo literal apenas reforça ou veta**. Nenhum termo isolado é capaz de incluir um edital; inversamente, uma armadilha conhecida é capaz de excluí-lo mesmo diante de alta similaridade semântica.
+
+A implementação reside em `lib/server/neuro/` (`semantic.ts`, `score.ts`, `ingest.ts`, `segment-profiles.ts`, `embeddings.ts`) e é orquestrada por `lib/server/ingestion.ts`.
+
+### 7.2 Encadeamento
+
+```
+Contratações   1. Pré-seleção   2. Leitura        3. Zona de          4. Camada        5. Composição    6. Persistência
+do PNCP   ──►  determinística ─► semântica   ──►  incerteza     ──►  simbólica   ──►  e decisão   ──►  e explicação
+               (sem custo)      (aderência        (leitura dos        (reforço e       (relevante,
+                                 0 a 1 por         itens e nova        veto)            revisar,
+                                 segmento)         leitura)                             descartar)
+```
+
+### 7.3 Pré-seleção determinística
+
+Antes de qualquer chamada ao modelo, um filtro léxico de baixo custo (`passesHealthGate`, em `lib/server/cascade/context-triage.ts`) retém as contratações com prazo em aberto e com indício do domínio da saúde no objeto (hospital, unidade de saúde, farmácia, medicamento, enfermagem, leito, esterilização, infusão, resíduo, nutrição, refeição, laboratório, entre outros), ou que já contenham termo âncora do vocabulário. O filtro é deliberadamente amplo: o custo de submeter um edital excedente ao modelo é marginal, enquanto o custo de descartar indevidamente uma oportunidade é comercial. Contratações de obras, combustíveis, material de escritório e congêneres são eliminadas nesta etapa.
+
+O volume submetido à leitura semântica por lote é limitado a 600 editais (`RADAR_NEURO_POR_LOTE`); o excedente é tratado no lote seguinte.
+
+### 7.4 Leitura semântica (componente neural)
+
+Cada contratação pré-selecionada é avaliada pelo **Claude Haiku 5.5** (`RADAR_SEMANTICA_MODELO`), em grupos de 30 por requisição e até seis requisições simultâneas.
+
+**Perfis semânticos dos segmentos.** O conhecimento de domínio é apresentado ao modelo sob a forma de perfis descritivos, cada um composto por:
+
+- **contextos positivos**: o que o segmento fornece, descrito em linguagem natural (função no ambiente hospitalar, formas usuais de descrição em editais, equipamentos, modelos e narrativas de cada termo);
+- **contextos negativos**: armadilhas, isto é, contratações semanticamente próximas que não pertencem ao portfólio (por exemplo, para RSS, o serviço terceirizado de coleta e destinação final, quando a empresa fornece o equipamento de tratamento).
+
+Os perfis resultam da união de duas fontes (`buildProfiles`):
+
+| Fonte | Conteúdo | Manutenção |
+|---|---|---|
+| `lib/server/neuro/segment-profiles.ts` | 319 contextos de referência elaborados com a equipe comercial: cozinha 58, infusões 51, enfermagem 50, dispensários 46, unitarizadora 43, RSS 36, insumos 35 | Versionada no código |
+| Tabela `mapa_termos` | Cada termo ativo, com sua observação e narrativa. Âncoras e contextos tornam-se positivos; exclusões tornam-se negativos | Editável pela interface, vigente a partir da coleta seguinte |
+
+**Rubrica de calibração.** O modelo recebe uma escala fixa, que garante significado estável à nota entre execuções:
+
+| Aderência | Interpretação |
+|---|---|
+| 0,90 a 1,00 | A contratação adquire claramente o produto central do segmento |
+| 0,70 a 0,85 | Adquire produto do segmento entre outros itens, ou lote de equipamentos em que o produto é explícito |
+| 0,55 a 0,65 | Provável: descrição genérica de equipamentos ou insumos hospitalares compatível com o segmento, sem detalhamento de itens |
+| 0,30 a 0,50 | Possível, com sinal fraco: ambiente compatível sem indicação do produto |
+| abaixo de 0,30 | Não pertence ao segmento |
+
+Contratações que correspondem a uma armadilha do segmento recebem, nesse segmento, no máximo 0,20. A instrução estabelece postura conservadora: a maior parte das contratações públicas não pertence ao ramo.
+
+**Entrada e saída.** O texto avaliado é o objeto e a informação complementar da contratação (até 2.500 caracteres), delimitado e declarado ao modelo como dado, não como instrução, o que mitiga a injeção de comandos por conteúdo de terceiros. A resposta é obtida por chamada de ferramenta estruturada (`registrar_aderencia`): para cada contratação, a aderência de 0 a 1 por segmento e uma justificativa de uma frase. A saída é validada (`parseSemantic`): identificadores desconhecidos, segmentos inexistentes e valores inválidos são descartados, e os valores são limitados ao intervalo [0, 1].
+
+**Eficiência.** Os perfis compõem o prompt de sistema com cache, de modo que as requisições subsequentes de uma coleta reaproveitam o processamento dessa parte. O veredito é armazenado junto ao edital e reutilizado quando a mesma contratação reaparece, evitando nova leitura.
+
+### 7.5 Zona de incerteza e leitura dos itens
+
+Objetos genéricos ("aquisição de equipamentos hospitalares") frequentemente só revelam o produto na relação de itens. Quando a maior aderência de uma contratação situa-se entre **0,30 e 0,63** (`GRAY_ZONE`), o motor obtém os itens da compra no PNCP, incorpora até 40 descrições ao texto e submete a contratação a uma segunda leitura. A segunda leitura prevalece, por dispor de mais informação. Até 40 contratações por lote recebem esse tratamento (`RADAR_ITENS_POR_LOTE`), priorizadas por aderência. Os itens obtidos são persistidos em `licitacoes_itens`.
+
+### 7.6 Camada simbólica
+
+Para cada segmento, o motor verifica no texto (objeto e itens) a ocorrência dos termos ativos do vocabulário daquele segmento. A comparação é normalizada quanto a acentuação, caixa, hifenização e pontuação, e admite flexão de número (`containsTerm`, em `lib/server/scoring.ts`).
+
+| Tipo | Função | Efeito na nota |
+|---|---|---|
+| Âncora | Confirma o produto | Σ pesos × 12, limitado a **+15** |
+| Contexto | Reforça sem confirmar | Σ pesos × 5, limitado a **+10** |
+| Exclusão | Caracteriza contratação a evitar | Fator multiplicativo (seção 7.7) |
+| Genérico | Termo amplo | Sem efeito neste motor |
+
+O peso de cada termo varia de 0,01 a 9,99 (padrão 1). Uma exclusão contida em uma âncora efetivamente encontrada é desconsiderada (por exemplo, a exclusão "bomba de infusão" diante da âncora "preenchimento bomba de infusão").
+
+### 7.7 Composição da nota e decisão
 
 Para cada segmento:
 
 ```
-Semântico = aderência (0 a 1) × 80
-Âncora    = min(15, Σ peso das âncoras encontradas × 12)
-Contexto  = min(10, Σ peso dos contextos encontrados × 5)
+Semântico = aderência × 80
+Âncora    = min(15, Σ pesos das âncoras encontradas × 12)
+Contexto  = min(10, Σ pesos dos contextos encontrados × 5)
 Bruto     = Semântico + Âncora + Contexto
 ```
 
 | Situação | Nota final | Decisão |
 |---|---|---|
-| Sem exclusão | min(100, Bruto) | **relevante** se nota ≥ 65 **e** (tem âncora **ou** aderência ≥ 0,72); **revisar** se nota ≥ 45; senão **descartar** |
-| Exclusão **com** âncora | Bruto × 0,65 | **revisar** (há sinal do produto e sinal de armadilha; uma pessoa decide) |
-| Exclusão **sem** âncora | Bruto × 0,20 | **descartar** |
+| Sem exclusão | min(100, Bruto) | **Relevante** se nota ≥ 65 e (âncora presente ou aderência ≥ 0,72); **revisar** se nota ≥ 45; caso contrário, **descartar** |
+| Exclusão com âncora | Bruto × 0,65 | **Revisar**: sinais conflitantes, decisão humana |
+| Exclusão sem âncora | Bruto × 0,20 | **Descartar** |
 
-O edital fica com o **melhor segmento**: primeiro pela decisão (relevante > revisar > descartar), depois pela nota. Todos os segmentos avaliados ficam registrados.
+A contratação assume o melhor segmento, ordenado primeiro pela decisão e depois pela nota. Todas as avaliações por segmento são preservadas.
 
-**Gravação:** o edital entra na base quando o melhor segmento não é "descartar" e a nota é ≥ 50 (corte de gravação).
+**Propriedades decorrentes da fórmula:**
 
-**Consequências práticas da fórmula:**
+- Pela leitura semântica isolada, sem qualquer termo literal, uma contratação atinge **revisar** a partir de aderência 0,57 e **relevante** a partir de 0,82.
+- A camada simbólica contribui com no máximo 25 pontos e, portanto, não é capaz de, isoladamente, levar um edital à faixa de revisão. O termo literal não constitui porta de entrada.
+- Uma exclusão sem âncora reduz qualquer nota a no máximo 20, o que assegura o descarte das armadilhas conhecidas.
 
-- Só pela leitura semântica (sem nenhum termo literal), um edital entra na base a partir de aderência 0,63 (0,63 × 80 = 50) e é classificado como relevante a partir de 0,82 (0,82 × 80 ≈ 65).
-- Um termo literal sozinho, sem sentido confirmado pela IA, nunca basta: a camada simbólica soma no máximo 25 pontos.
-- Uma exclusão sem âncora derruba qualquer edital: mesmo com aderência 1,0, a nota cai para 16.
+**Exemplos de cálculo** (ilustrativos; a aderência efetiva é a atribuída pelo modelo a cada texto):
 
-**Exemplos:**
-
-| Edital | Leitura semântica | Termos encontrados | Cálculo | Resultado |
+| Objeto da contratação | Aderência | Termos | Cálculo | Decisão |
 |---|---|---|---|---|
-| "Aquisição de carro térmico quente e frio para distribuição de dietas" | cozinha 0,95 | âncora "CARRO TÉRMICO" (peso 1), contexto "DISTRIBUIÇÃO DE DIETAS" (peso 1) | 76 + 12 + 5 = 93 | relevante, gravado |
-| "Aquisição de carrinhos fechados para levar refeições aos leitos" | cozinha 0,85 | nenhum | 68 + 0 + 0 = 68 | relevante (aderência ≥ 0,72), gravado |
-| "Aquisição de equipamentos hospitalares diversos" (itens revelam "triturador de comprimidos") | enfermagem 0,45 → 0,80 após ler os itens | âncora no item | 64 + 12 = 76 | relevante, gravado |
-| "Contratação de empresa para coleta e destinação final de resíduos de saúde" | rss 0,20 | exclusão "COLETA E DESTINAÇÃO FINAL" | 16 × 0,20 = 3 | descartado, não gravado |
+| Carro térmico quente e frio para distribuição de dietas | cozinha 0,95 | âncora "carro térmico", contexto "distribuição de dietas" | 76 + 12 + 5 = 93 | Relevante |
+| Carrinhos fechados para transporte de refeições aos leitos | cozinha 0,85 | nenhum | 68 | Relevante |
+| Equipamentos hospitalares diversos; item revela triturador de comprimidos | enfermagem 0,45, depois 0,80 com os itens | âncora no item | 64 + 12 = 76 | Relevante |
+| Equipamentos para central de material, sem detalhamento | rss 0,60 | nenhum | 48 | Revisar |
+| Serviço de coleta e destinação final de resíduos de saúde | rss 0,20 | exclusão "coleta e destinação final" | 16 × 0,20 = 3 | Descartar |
 
-(Exemplos ilustrativos do cálculo; a aderência real é a que o modelo devolver para cada texto.)
+**Calibração alternativa.** `RADAR_PESOS=pdf` adota pesos que atribuem maior influência ao termo literal (semântico até 55; âncora × 15 até 25; contexto × 7 até 20). A configuração padrão é a descrita acima.
 
-**Pesos alternativos:** `RADAR_PESOS=pdf` troca para a calibragem original da metodologia (semântico até 55, âncora × 15 até 25, contexto × 7 até 20), que dá mais peso à palavra literal. O padrão é o "semântico primeiro" descrito acima.
+### 7.8 Contingência e modos alternativos
 
-### 5.7 Fallbacks e provedores
-
-| Situação | Comportamento |
+| Condição | Comportamento |
 |---|---|
-| A leitura semântica não alcançou um edital no tempo do lote, ou a API falhou | Se o edital tem âncora literal e nota ≥ 50 no motor de regras (seção 6), ele é gravado pelo motor de regras. Senão fica de fora e é lido na próxima varredura |
-| `RADAR_MOTOR=regras` | Desliga o motor neuro-simbólico. A coleta usa o motor de regras com a triagem por contexto |
-| Sem `ANTHROPIC_API_KEY` e sem chave de embeddings | Motor neuro-simbólico desligado automaticamente; motor de regras sem IA |
-| `RADAR_SEMANTICA=embeddings` (ou sem `ANTHROPIC_API_KEY`, com `VOYAGE_API_KEY` ou `OPENAI_API_KEY`) | A aderência vem de embeddings de 1024 dimensões: maior similaridade de cosseno entre o edital e os textos positivos do segmento, convertida para 0 a 1 entre `RADAR_COS_PISO` (0,30) e `RADAR_COS_TETO` (0,75). Se o edital se parece mais com um negativo do que com um positivo, a aderência cai pela metade. Nesse modo o pré-filtro de saúde não é aplicado |
+| Leitura semântica indisponível para um edital no tempo do lote, ou falha da API | O edital é avaliado pelo motor de regras e armazenado se apresentar âncora literal e nota ≥ 50 (`RADAR_CORTE_MINIMO`). Os demais são reavaliados na varredura seguinte. Após quatro falhas consecutivas, o lote interrompe as chamadas ao modelo |
+| `RADAR_MOTOR=regras` ou ausência de credencial de IA | Desativa o motor neuro-simbólico. A classificação passa ao motor de regras |
+| `RADAR_SEMANTICA=embeddings` (credencial `VOYAGE_API_KEY` ou `OPENAI_API_KEY`) | A aderência é estimada por similaridade de cosseno entre vetores de 1024 dimensões do edital e dos contextos positivos, normalizada entre `RADAR_COS_PISO` (0,30) e `RADAR_COS_TETO` (0,75) e reduzida à metade quando o edital se aproxima mais de um contexto negativo |
 
-### 5.8 Explicabilidade
+**Motor de regras** (`lib/server/scoring.ts`). Mantido como contingência e para a base histórica. Para cada segmento, calcula a evidência E como a soma, sobre âncoras, de especificidade × raridade × peso, acrescida de metade desse valor para contextos (apenas na presença de âncora), e converte em índice por `100 × (1 − e^(−E/3))`. A especificidade é 1,2, 1,8 ou 2,4 conforme o termo tenha uma, duas ou três ou mais palavras; a raridade (idf, entre 0,25 e 1) reduz o peso de termos frequentes na base. Exclusão absoluta anula o segmento; exclusão semântica anula sem âncora e limita a 40 com âncora. Nesse modo, uma triagem complementar por modelo de linguagem (`context-triage.ts`) avalia editais da saúde sem âncora e atribui até 35 pontos, sempre na faixa de revisão.
 
-Toda nota gravada pode ser explicada a quem usa o painel e auditada pela TI:
+**Recálculo.** O recálculo da base (automático, ao detectar alteração do vocabulário, ou acionado no Mapa de termos) aplica-se apenas a editais avaliados pelo motor de regras. Editais avaliados pelo motor neuro-simbólico são reavaliados na coleta, porque sua nota depende da leitura semântica.
 
-- **`licitacoes.analise_json`**: versão do motor (`neuro-simbolico-v1`), provedor semântico, faixa, segmento escolhido, decisão, aderência por segmento, motivo da IA, número de itens lidos, âncoras, contextos e exclusões encontrados, e a decomposição (semântico, âncora, contexto, regra) de cada segmento.
-- **`licitacoes.evidencias_json`**: a evidência "Leitura semântica (IA)" com o motivo em uma frase e a fonte ("objeto da contratação" ou "objeto e itens"), mais cada termo encontrado com o trecho do edital.
-- **`licitacoes_avaliacoes`**: uma linha por edital × segmento com todas as parcelas da nota, a regra aplicada, a justificativa da IA e a versão do motor.
-- **`sync_runs.mensagem`** e **`conectores_fonte.config_json.ultima_rodada`**: resumo de cada lote (editais recebidos, lidos, reaproveitados, relidos com itens, sem leitura, gravados, novos, erro da IA se houver).
+### 7.9 Explicabilidade e rastreabilidade
 
-### 5.9 Recalcular aderência e mudanças no vocabulário
+| Registro | Conteúdo |
+|---|---|
+| `licitacoes.analise_json` | Versão do motor (`neuro-simbolico-v1`), provedor semântico, decisão, segmento, aderência por segmento, justificativa do modelo, itens lidos, termos encontrados e decomposição da nota de cada segmento |
+| `licitacoes.evidencias_json` | Evidência "Leitura semântica (IA)" com a justificativa e a fonte considerada (objeto, ou objeto e itens), e cada termo encontrado com o trecho correspondente |
+| `licitacoes_avaliacoes` | Uma linha por edital e segmento, com parcelas, nota, decisão, regra, justificativa e versão do motor |
+| `sync_runs.mensagem`, `conectores_fonte.config_json.ultima_rodada` | Indicadores de cada lote: recebidos, lidos, reaproveitados, relidos com itens, não lidos, gravados, novos, distribuição por faixa de aderência e amostra dos editais de maior aderência com a respectiva justificativa |
 
-Editais avaliados pelo motor neuro-simbólico **não são recalculados** pelo botão Recalcular aderência nem pelo recálculo automático: a nota depende da leitura semântica, que só acontece na coleta. Uma mudança no Mapa de termos vale para esses editais quando eles forem lidos de novo. O recálculo continua valendo para editais avaliados pelo motor de regras.
+## 8. Análise documental do edital
 
-## 6. Motor de regras (modo alternativo)
+**Obtenção do documento.** Os documentos publicados são listados e obtidos do PNCP por intermédio de um proxy do servidor que aceita exclusivamente domínios do portal e limita o tamanho a 50 MB. Quando o servidor não obtém resposta do PNCP, a interface consulta o portal diretamente a partir do navegador do usuário. Na ausência do documento no PNCP, a página do edital oferece acesso ao sistema de compras do órgão (`linkSistemaOrigem`) e permite o envio manual do PDF ou DOCX (até 20 MB), transmitido diretamente ao bucket privado por endereço assinado e processado em seguida.
 
-Usado quando o motor neuro-simbólico está desligado (`RADAR_MOTOR=regras` ou sem chave de IA), como reserva para editais que a leitura semântica não alcançou e no recálculo da base. Código em `lib/server/scoring.ts`, testes em `tests/scoring.test.cjs`.
+**Leitura.** O documento é exibido página a página, com marcação de todos os termos ativos do vocabulário e busca textual. Essa funcionalidade não utiliza IA.
 
-Para cada segmento, sobre o objeto + informação complementar:
+**Resumo e consulta.** As funções Resumir edital e Perguntar com IA submetem até dez documentos, somando cerca de 22 MB, ao **Claude Opus 5.5** (`CLAUDE_MODEL`), com citação nativa habilitada. O modelo é instruído a responder exclusivamente com base nos documentos, a citar o trecho de origem e a declarar a ausência da informação quando for o caso. Cada citação indica documento, página e trecho. O resumo segue estrutura fixa: objeto e lotes, modalidade e sessão, prazos de entrega e vigência, habilitação técnica, amostra, garantia e assistência, valor estimado e pontos de atenção.
 
-```
-E = Σ âncoras (especificidade × raridade × peso) + Σ contextos (0,5 × especificidade × raridade × peso)
-Aderência = 100 × (1 − e^(−E/3))
-```
+## 9. Modelo de dados
 
-- **Especificidade**: 1,2 para termo de uma palavra, 1,8 para duas, 2,4 para três ou mais.
-- **Raridade (idf)**: termo que aparece em muitos editais da base pesa menos (fator entre 0,25 e 1; calculada a partir de 50 editais na base).
-- Contextos só somam quando há pelo menos uma âncora. Expressões contidas em outra mais longa contam uma vez.
-- **Exclusão absoluta** zera o segmento. **Exclusão semântica** zera sem âncora; com âncora, limita a 40 e manda para Revisar.
-- **Só genérico**: 10 e Revisar. **Só contexto**: zero.
-- Faixas: Alta ≥ 80, Revisar ≥ 30.
-
-**Triagem por contexto** (`lib/server/cascade/context-triage.ts`, só neste modo): editais da saúde sem âncora são lidos pelo Claude Haiku com a base de contexto por segmento. "Relevante" com confiança ≥ 0,7 vale 35; "talvez" vale 15; ambos vão para Revisar, nunca para Alta. A IA não reabre edital descartado por exclusão absoluta.
-
-## 7. Leitura dos anexos com IA
-
-Na página do edital, **Resumir edital** e **Perguntar com IA** (`POST /api/opportunities/[id]/ask`) usam o **Claude Opus 5.5** (`CLAUDE_MODEL`):
-
-1. Os arquivos publicados no PNCP são listados (`/pncp-api/v1/orgaos/{cnpj}/compras/{ano}/{seq}/arquivos`), baixados por um proxy do servidor que só aceita domínios do PNCP e limita o tamanho, e guardados no bucket privado `licitacoes` (`POST /api/opportunities/[id]/documents`).
-2. Até 10 documentos, somando cerca de 22 MB, são enviados inteiros ao Claude como documentos, com citação ligada.
-3. O prompt obriga a usar só os anexos, citar o trecho de origem e dizer quando a informação não foi encontrada. A resposta volta com citações (documento, página inicial e final, trecho).
-4. O resumo segue uma ordem fixa: objeto e lotes, modalidade e sessão, prazos de entrega e vigência, habilitação técnica, amostra/garantia/assistência, valor estimado, pontos de atenção.
-
-O leitor de documentos e a busca de termos no PDF funcionam no navegador e **não usam IA**.
-
-## 8. Modelo de dados
-
-Banco PostgreSQL no Supabase. Todas as tabelas têm RLS ativado sem políticas públicas: só a chave `service_role` (servidor) lê e grava.
+Banco PostgreSQL gerenciado pelo Supabase. Todas as tabelas têm segurança em nível de linha (RLS) ativada sem políticas de acesso público; somente a credencial de serviço do servidor lê e grava.
 
 ### Tabelas
 
-| Tabela | Conteúdo | Chaves e regras |
+| Tabela | Conteúdo | Restrições |
 |---|---|---|
-| `segmentos` | Os 7 segmentos: nome, subtítulo, cor, grupo de vocabulário | `id` texto (`cozinha`, `rss`...); `grupo_vocabulario_id` = `id` |
-| `mapa_termos` | Vocabulário: termo, tipo (`ancora`, `contexto`, `exclusao`, `generico`), peso, força da exclusão (`absoluta`, `semantica`), observação, narrativa (`texto_embedding`), embedding opcional, origem | Único por grupo + termo; gatilho limita 150 termos por grupo (contando inativos) |
-| `licitacoes` | Um edital: chave PNCP (`chave_unica`), órgão, UF, região, município, objeto, valor, datas, link, segmento principal, aderência, termos, evidências, explicação (`analise_json`), dados brutos do PNCP (`fonte_json`), triagem e motivo de descarte, modalidade, resultado comercial | `chave_unica` única (número de controle PNCP) |
-| `licitacao_segmentos` | Nota do edital em cada segmento (resumo usado pelos filtros) | PK (licitação, segmento) |
-| `licitacoes_avaliacoes` | Avaliação neuro-simbólica por edital × segmento, com todas as parcelas, decisão, regra, justificativa da IA e versão do motor | PK (licitação, segmento) |
-| `licitacoes_itens` | Itens da compra baixados do PNCP. O item 0 é o objeto do edital | Único (licitação, número do item); embedding opcional e texto completo em português |
-| `edital_documentos` | Anexos baixados: nome, URL de origem, caminho no Storage, tipo, páginas, hash, status | Único (licitação, URL) |
-| `edital_chunks` | Trechos de texto dos anexos com página e seção | Embedding opcional de 1024 dimensões |
-| `conectores_fonte` | Fonte PNCP: estado, última coleta, total coletado, ponto de parada da varredura e resumo da última rodada (`config_json`) | `codigo` único (`pncp`) |
-| `sync_runs` | Histórico de cada coleta/lote: origem, status, recebidos, novos, mensagem | Só uma linha `executando` por conector |
-| `organization_members`, `rotinas_agendadas` | Reservadas para controle de acesso e rotinas; não usadas pela aplicação atual | — |
-| `*_backup_*` | Cópias de segurança criadas pelas migrações antes de alterar vocabulário e segmentos | Podem ser apagadas depois de validado o ambiente |
+| `segmentos` | Os sete segmentos: nome, subtítulo, cor e grupo de vocabulário | Chave textual (`cozinha`, `rss`...); `grupo_vocabulario_id` igual ao identificador |
+| `mapa_termos` | Vocabulário: termo, tipo (`ancora`, `contexto`, `exclusao`, `generico`), peso, força da exclusão (`absoluta`, `semantica`), observação, narrativa, vetor opcional, origem | Unicidade por grupo e termo; limite de 150 termos por grupo, inclusive inativos |
+| `licitacoes` | Contratação: chave PNCP, órgão, localização, objeto, valor, datas, segmento principal, aderência, termos, evidências, análise, dados originais (`fonte_json`), triagem, modalidade, resultado comercial | `chave_unica` única (número de controle PNCP) |
+| `licitacao_segmentos` | Aderência por segmento, usada nos filtros | Chave (licitação, segmento) |
+| `licitacoes_avaliacoes` | Avaliação neuro-simbólica por licitação e segmento | Chave (licitação, segmento) |
+| `licitacoes_itens` | Itens da compra; o item 0 representa o objeto | Unicidade (licitação, item); vetor opcional e índice textual em português |
+| `edital_documentos` | Documentos do edital: origem, caminho no Storage, tipo, páginas, hash, situação | Unicidade (licitação, origem) |
+| `edital_chunks` | Trechos de texto dos documentos com página e seção | Vetor opcional de 1024 dimensões |
+| `conectores_fonte` | Estado da integração com o PNCP, ponto de continuidade e indicadores da última rodada | `codigo` único |
+| `sync_runs` | Registro de cada execução de coleta | Uma execução em andamento por conector |
+| `organization_members`, `rotinas_agendadas` | Reservadas para controle de acesso e rotinas; sem uso na versão atual | — |
+| `*_backup_*` | Cópias de segurança geradas pelas migrações de normalização | Removíveis após validação do ambiente |
 
-### Funções (RPC)
+### Funções
 
-| Função | Uso |
+| Função | Finalidade |
 |---|---|
-| `filtrar_oportunidades(...)` | Lista de oportunidades com filtros por segmento, UF, região, aderência mínima, status, texto e prazo; usada pelas telas |
-| `resumo_oportunidades(...)` | Indicadores agregados da Visão geral |
-| `buscar_itens_hibrido(embedding, texto, ...)` | Busca híbrida de itens: vetorial (cosseno, HNSW) + texto completo em português (GIN), unidas por Reciprocal Rank Fusion (k = 60). Disponível para integrações; a interface atual não usa |
-| `similaridade_itens_segmentos(ids)` | Similaridade de cada item com cada segmento a partir dos embeddings dos termos. Disponível; a interface atual não usa |
-| `buscar_chunks_hibrido(...)`, `match_edital_chunks(...)` | Busca nos trechos dos anexos. Disponíveis; a leitura dos anexos atual envia os documentos inteiros ao Claude |
-| `validar_limite_mapa_termos()`, `touch_updated_at()` | Gatilhos internos |
+| `filtrar_oportunidades` | Consulta filtrada das oportunidades (segmento, UF, região, aderência, situação, texto, prazo) |
+| `resumo_oportunidades` | Indicadores consolidados |
+| `buscar_itens_hibrido` | Busca híbrida de itens: vetorial (cosseno, índice HNSW) e textual em português (GIN), combinadas por Reciprocal Rank Fusion (k = 60). Disponível para integrações |
+| `similaridade_itens_segmentos` | Similaridade entre itens e segmentos a partir dos vetores do vocabulário. Disponível para integrações |
+| `buscar_chunks_hibrido`, `match_edital_chunks` | Busca em trechos de documentos. Disponíveis; a análise documental vigente submete os documentos integrais ao modelo |
+| `validar_limite_mapa_termos`, `touch_updated_at` | Gatilhos internos |
 
-As funções de busca têm `execute` revogado para `anon` e `authenticated`.
+As funções de busca têm permissão de execução revogada para os papéis `anon` e `authenticated`.
 
-## 9. Rotas da API
+## 10. Interfaces de programação
 
-Rotas que alteram dados exigem que a chamada venha da própria aplicação (cabeçalhos `Origin` e `Sec-Fetch-Site`), o que bloqueia formulários de outros sites.
+Rotas que alteram dados exigem origem na própria aplicação (cabeçalhos `Origin` e `Sec-Fetch-Site`).
 
-| Método e rota | Função |
+| Método e rota | Finalidade |
 |---|---|
-| `GET /api/dashboard` | Dados da Visão geral |
-| `GET /api/opportunities` | Lista filtrada de oportunidades |
-| `GET`, `PATCH /api/opportunities/[id]` | Detalhe do edital; atualizar triagem |
-| `GET /api/opportunities/[id]/files` | Arquivos publicados no PNCP |
-| `GET /api/opportunities/[id]/files/[seq]` | Proxy de download de um arquivo do PNCP (só domínios do PNCP, até 50 MB) |
-| `POST /api/opportunities/[id]/documents` | Baixa os anexos para o Storage |
-| `POST /api/opportunities/[id]/ask` | Resumo ou pergunta sobre os anexos (Claude) |
-| `GET`, `POST /api/terms` | Listar e criar termos |
-| `PATCH`, `DELETE /api/terms/[id]` | Editar e apagar termo |
-| `POST /api/terms/bulk` | Ligar, desligar ou apagar termos em lote |
-| `POST /api/terms/import` | Importar termos de CSV, XLSX, TXT ou PDF (modelo em `public/modelo-importacao-termos.xlsx`) |
-| `POST /api/terms/rescore` | Recalcular a aderência da base |
-| `POST /api/triage/run` | Rodar a fila da triagem por contexto (modo regras) |
-| `POST /api/ingestion/sync` | Coleta manual (um lote) |
+| `GET /api/dashboard` | Indicadores da Visão geral |
+| `GET /api/opportunities` | Oportunidades filtradas |
+| `GET`, `PATCH /api/opportunities/[id]` | Detalhe da contratação; atualização da triagem |
+| `GET /api/opportunities/[id]/files` | Documentos publicados no PNCP |
+| `GET /api/opportunities/[id]/files/[seq]` | Proxy de obtenção de documento do PNCP |
+| `POST /api/opportunities/[id]/documents` | Cópia dos documentos do PNCP para o Storage |
+| `GET /api/opportunities/[id]/documents/[docId]` | Leitura de documento armazenado |
+| `POST /api/opportunities/[id]/upload` e `/upload/complete` | Envio manual de documento por endereço assinado e processamento |
+| `POST /api/opportunities/[id]/ask` | Resumo ou consulta ao edital |
+| `GET`, `POST /api/terms`; `PATCH`, `DELETE /api/terms/[id]` | Manutenção do vocabulário |
+| `POST /api/terms/bulk`, `/api/terms/import`, `/api/terms/rescore` | Operações em lote, importação (CSV, XLSX, TXT, PDF; modelo em `public/modelo-importacao-termos.xlsx`) e recálculo |
+| `POST /api/triage/run` | Triagem complementar do motor de regras |
+| `POST /api/ingestion/sync` | Coleta sob demanda (um lote) |
 | `GET /api/scheduled/ingestion` | Coleta agendada; exige `Authorization: Bearer <CRON_SECRET>` |
-| `GET /api/connectors` | Estado dos conectores e histórico |
-| `GET /api/health/connectors` | Saúde do banco, do PNCP e da IA |
+| `GET /api/connectors`, `/api/health/connectors` | Estado e verificação das integrações |
 
-## 10. Variáveis de ambiente
+## 11. Parâmetros de configuração
 
-Modelo comentado em [.env.example](.env.example). Na Vercel, cadastre em **Settings → Environment Variables** para **Production** e **Preview**, e faça um novo deploy depois de qualquer mudança.
+Modelo comentado em [.env.example](.env.example). Alterações em variáveis exigem nova publicação para entrar em vigor.
 
-### Obrigatórias
+### Obrigatórios
 
-| Variável | Uso |
+| Variável | Finalidade |
 |---|---|
-| `SUPABASE_URL` | Endereço do projeto Supabase (`https://<ref>.supabase.co`) |
-| `SUPABASE_SERVICE_ROLE_KEY` | Chave **secret** (`sb_secret_…`) ou `service_role` legada. Só no servidor. A chave `anon`/`publishable` é recusada pelo banco (HTTP 401). `SUPABASE_SECRET_KEY` é aceita como nome alternativo |
-| `CRON_SECRET` | Segredo da coleta agendada. A Vercel o envia no cabeçalho `Authorization` ao chamar `/api/scheduled/ingestion`. Use um valor aleatório longo |
-| `ANTHROPIC_API_KEY` | API do Claude (console.anthropic.com). Liga o motor neuro-simbólico, o resumo e as perguntas. Sem ela, o painel funciona com o motor de regras sem IA |
+| `SUPABASE_URL` | Endereço do projeto Supabase |
+| `SUPABASE_SERVICE_ROLE_KEY` | Credencial de serviço (`sb_secret_…` ou `service_role`). A credencial pública (`anon`/`publishable`) é recusada. Aceita também o nome `SUPABASE_SECRET_KEY` |
+| `CRON_SECRET` | Segredo da coleta agendada e do encadeamento de lotes |
+| `ANTHROPIC_API_KEY` | Credencial da API do Claude. Na ausência, o sistema opera com o motor de regras e sem análise documental |
 
 ### Opcionais
 
-| Variável | Padrão | Uso |
+| Variável | Padrão | Finalidade |
 |---|---|---|
-| `RADAR_MOTOR` | (neuro-simbólico) | `regras` desliga o motor neuro-simbólico |
-| `RADAR_SEMANTICA` | automático | Força o provedor semântico: `claude` ou `embeddings` |
+| `RADAR_MOTOR` | neuro-simbólico | `regras` desativa o motor neuro-simbólico |
+| `RADAR_SEMANTICA` | automático | Provedor semântico: `claude` ou `embeddings` |
 | `RADAR_SEMANTICA_MODELO` | `claude-haiku-5-5` | Modelo da leitura semântica |
-| `RADAR_PESOS` | semântico primeiro | `pdf` usa os pesos alternativos da seção 5.6 |
-| `RADAR_CORTE_MINIMO` | `50` | Nota mínima para gravar um edital |
-| `RADAR_NEURO_POR_LOTE` | `600` | Editais da saúde lidos por lote |
-| `RADAR_ITENS_POR_LOTE` | `40` | Editais da zona cinzenta com itens baixados por lote |
-| `RADAR_MAX_LOTES` | `40` | Teto de lotes encadeados por coleta semanal |
-| `RADAR_BASE_URL` | domínio de produção da Vercel | Endereço usado para encadear os lotes. Necessário fora da Vercel |
-| `RADAR_TRIAGEM_IA` | ligada | `0` desliga a triagem por contexto (modo regras) |
-| `RADAR_TRIAGEM_MODEL` | `claude-haiku-5-5` | Modelo da triagem por contexto |
-| `CLAUDE_MODEL` | `claude-opus-5-5` | Modelo da leitura dos anexos |
-| `VOYAGE_API_KEY` / `OPENAI_API_KEY` | — | Provedor de embeddings (modo `embeddings`) |
-| `EMBEDDINGS_PROVIDER` | automático | `voyage` ou `openai` |
-| `EMBEDDINGS_MODEL` | `voyage-3.5-lite` / `text-embedding-3-small` | Modelo de embeddings (1024 dimensões) |
-| `RADAR_COS_PISO` / `RADAR_COS_TETO` | `0.30` / `0.75` | Calibração do cosseno para 0 a 1 |
+| `RADAR_PESOS` | semântico prioritário | `pdf` adota a calibração alternativa |
+| `RADAR_CORTE_MINIMO` | `50` | Nota mínima no modo de contingência por regras |
+| `RADAR_NEURO_POR_LOTE` | `600` | Editais submetidos à leitura semântica por lote |
+| `RADAR_ITENS_POR_LOTE` | `40` | Editais da zona de incerteza com leitura de itens por lote |
+| `RADAR_MAX_LOTES` | `40` | Limite de lotes por coleta |
+| `RADAR_BASE_URL` | domínio de produção da Vercel | Endereço para encadeamento de lotes fora da Vercel |
+| `RADAR_TRIAGEM_IA`, `RADAR_TRIAGEM_MODEL` | ativa, `claude-haiku-5-5` | Triagem complementar do motor de regras |
+| `CLAUDE_MODEL` | `claude-opus-5-5` | Modelo da análise documental |
+| `VOYAGE_API_KEY`, `OPENAI_API_KEY`, `EMBEDDINGS_PROVIDER`, `EMBEDDINGS_MODEL` | — | Provedor de vetores (modo `embeddings`) |
+| `RADAR_COS_PISO`, `RADAR_COS_TETO` | `0.30`, `0.75` | Normalização do cosseno |
 
-`VERCEL_PROJECT_PRODUCTION_URL` é preenchida pela própria Vercel.
+## 12. Implantação
 
-## 11. Instalação local
+### 12.1 Requisitos
 
-Pré-requisitos: Node.js 22 ou superior, pnpm 11.25 (`corepack enable` instala a versão certa) e um projeto Supabase.
+Conta GitHub com acesso ao repositório; projeto Supabase (recomendada a região São Paulo); conta Vercel com suporte a funções de 300 s e agendamento; credencial da API da Anthropic com limite de gasto definido. Para execução local: Node.js 22 ou superior e pnpm 11.25 (`corepack enable`).
+
+Observação sobre propriedade do código: o fork de um repositório privado permanece vinculado ao original e pode ser removido se o acesso for revogado. Para uma cópia independente na organização da SisnacMed, recomenda-se o espelhamento (`git clone --bare` seguido de `git push --mirror` para um repositório próprio).
+
+### 12.2 Banco de dados
+
+Os scripts devem ser aplicados na ordem abaixo, pelo SQL Editor do Supabase ou por `supabase db push`:
+
+| Ordem | Script | Conteúdo |
+|---|---|---|
+| 1 | `supabase/migrations/20261121000000_baseline.sql` | Extensões, tabelas, funções de consulta, índices, RLS, segmentos, conector PNCP e bucket. Aplicação única em projeto novo |
+| 2 | `supabase/migrations/20261121200901_motor_v2.sql` | Tipos de termo, observação, motivo de descarte, modalidade, cores e grupos |
+| 3 | `supabase/migrations/20261121200959_seed_vocabulario_revisado.sql` | Marcador de versão |
+| 4 | `supabase/migrations/20261121211500_endurece_funcoes.sql` | `search_path` fixo nas funções |
+| 5 | `supabase/migrations/20261122150000_motor_regras_v3.sql` | Tipo genérico, força da exclusão, análise e resultado comercial |
+| 6 | `supabase/migrations/20261122195900_normaliza_grupos.sql` | Normalização dos grupos de vocabulário |
+| 7 | `supabase/migrations/20261122200000_neuro_simbolico.sql` | Itens, avaliações, vetores de 1024 dimensões, índices textuais e busca híbrida |
+| 8 | `supabase/seed.sql` | Vocabulário inicial (251 termos), idempotente |
+
+A sequência foi validada em PostgreSQL 16 com pgvector, em banco vazio: todos os scripts são aplicados sem erro, e os scripts 2 a 8 são reexecutáveis sem efeito colateral. O resultado esperado é de 7 segmentos, 251 termos, 1 conector e o bucket `licitacoes`.
+
+Alterações futuras de esquema devem ser incluídas como novos arquivos em `supabase/migrations/`, com prefixo `AAAAMMDDhhmmss`, sem modificação de scripts já aplicados.
+
+### 12.3 Aplicação
+
+A aplicação é importada na Vercel como projeto Next.js, sem configuração adicional de build. As quatro variáveis obrigatórias devem ser cadastradas nos ambientes Production e Preview. O arquivo `vercel.json` define a região de execução (`gru1`) e o agendamento semanal; após a publicação, o agendamento deve constar em Settings → Cron Jobs.
+
+A validação de implantação compreende: verificação das integrações na tela Conectores; execução de uma coleta sob demanda; verificação de editais classificados com a evidência de leitura semântica; abertura de um documento e execução do resumo; e acionamento da rota agendada com o cabeçalho de autorização, com observação do encadeamento de lotes.
+
+Como alternativa à Vercel, o `Dockerfile` produz imagem Node 22 com a saída `standalone` do Next.js. Nesse caso, o agendamento semanal deve ser provido externamente e `RADAR_BASE_URL` deve ser definida.
+
+### 12.4 Execução local
 
 ```sh
 pnpm install --frozen-lockfile
-cp .env.example .env.local     # preencha os valores
-pnpm dev                        # http://localhost:3000
+cp .env.example .env.local
+pnpm dev
 ```
 
-A coleta manual pode ser disparada pela tela Conectores. Para testar a rota agendada localmente:
+Recomenda-se projeto Supabase distinto para desenvolvimento.
 
-```sh
-curl -H "Authorization: Bearer $CRON_SECRET" "http://localhost:3000/api/scheduled/ingestion"
-```
+## 13. Operação e manutenção
 
-Fora da Vercel, defina `RADAR_BASE_URL` para que os lotes seguintes sejam encadeados no endereço certo.
-
-## 12. Banco de dados: scripts em ordem
-
-Aplique em ordem no **SQL Editor** do Supabase, um arquivo por vez, ou com `supabase db push` (Supabase CLI ligada ao projeto):
-
-| Ordem | Arquivo | O que faz |
-|---|---|---|
-| 1 | `supabase/migrations/20261121000000_baseline.sql` | Extensões, tabelas base, funções de filtro, índices, RLS, segmentos, conector PNCP e bucket `licitacoes`. **Só uma vez, em projeto novo** |
-| 2 | `supabase/migrations/20261121200901_motor_v2.sql` | Tipos de termo, observação, motivo de descarte, modalidade, cores e grupos dos segmentos |
-| 3 | `supabase/migrations/20261121200959_seed_vocabulario_revisado.sql` | Marcador de versão (sem efeito) |
-| 4 | `supabase/migrations/20261121211500_endurece_funcoes.sql` | `search_path` fixo nas funções (Security Advisor) |
-| 5 | `supabase/migrations/20261122150000_motor_regras_v3.sql` | Tipo genérico, força da exclusão, `analise_json`, resultado comercial |
-| 6 | `supabase/migrations/20261122195900_normaliza_grupos.sql` | Normaliza grupos de vocabulário para os 7 ids canônicos (sem efeito em banco novo) |
-| 7 | `supabase/migrations/20261122200000_neuro_simbolico.sql` | Tabelas `licitacoes_itens` e `licitacoes_avaliacoes`, embeddings de 1024 dimensões, texto completo e funções de busca híbrida |
-| 8 | `supabase/seed.sql` | Vocabulário inicial (251 termos). Idempotente |
-
-A sequência foi testada num PostgreSQL 16 vazio com pgvector: os 8 arquivos aplicam sem erro, e de 2 a 8 podem ser executados de novo sem efeito colateral.
-
-**Regra para mudanças futuras:** toda alteração de banco entra como um arquivo novo em `supabase/migrations/` com prefixo de data e hora (`AAAAMMDDhhmmss_descricao.sql`). Nunca edite um arquivo já aplicado. Faça backup antes de aplicar em banco com dados reais.
-
-## 13. Deploy
-
-1. Importe o repositório na Vercel (framework Next.js detectado automaticamente, sem configuração extra).
-2. Cadastre as variáveis de ambiente (seção 10) em Production e Preview.
-3. Aplique o banco (seção 12).
-4. Faça o deploy. Abra **Conectores** e confira PNCP, banco e IA em verde.
-5. Rode a primeira coleta em **Conectores → Sincronizar agora** (um lote). As seguintes rodam sozinhas toda segunda-feira.
-
-O cron depende do plano da Vercel aceitar funções de até 300 s (`maxDuration`). Cada pull request gera um preview com as variáveis do ambiente Preview.
-
-**Container:** o `Dockerfile` gera uma imagem Node 22 com a saída `standalone` do Next.js, usando as mesmas variáveis. Fora da Vercel, agende a chamada semanal a `/api/scheduled/ingestion` com o cabeçalho `Authorization: Bearer <CRON_SECRET>` e defina `RADAR_BASE_URL`.
-
-## 14. Operação
-
-| Tarefa | Como |
+| Atividade | Procedimento |
 |---|---|
-| Rodar uma coleta agora | Conectores → **Sincronizar agora** (um lote, até 5 minutos) |
-| Acompanhar a coleta semanal | Conectores → histórico; ou tabela `sync_runs` no Supabase. Logs em Vercel → Logs, filtrando por `/api/scheduled/ingestion` |
-| Cadastrar ou ajustar termos | Mapa de termos: escolha o segmento, informe termo, tipo e peso. Para lote, baixe o modelo XLSX e importe |
-| Editar os contextos semânticos fixos | Editar `lib/server/neuro/segment-profiles.ts` (listas `positivos` e `negativos` de cada segmento), abrir pull request e juntar na `main`. Vale a partir da próxima coleta |
-| Aplicar o vocabulário novo aos editais já gravados | Mapa de termos → **Recalcular aderência** (motor de regras). Editais do motor neuro-simbólico são reavaliados na próxima coleta |
-| Mudar o corte de gravação | Variável `RADAR_CORTE_MINIMO` na Vercel + Redeploy |
-| Voltar ao motor de regras | `RADAR_MOTOR=regras` na Vercel + Redeploy |
-| Trocar o modelo de IA | `RADAR_SEMANTICA_MODELO` ou `CLAUDE_MODEL` na Vercel + Redeploy |
-| Limpar a base de editais | No SQL Editor, com backup prévio: apagar `edital_chunks`, `edital_documentos`, `licitacao_segmentos`, `licitacoes_avaliacoes`, `licitacoes_itens` e depois `licitacoes`; zerar `total_coletado` e as chaves `cursors`, `scan_complete`, `sweep_started`, `sweep_date_final` de `conectores_fonte.config_json` |
+| Acompanhamento da coleta | Histórico em Conectores ou tabela `sync_runs`; registros de execução na Vercel, rota `/api/scheduled/ingestion` |
+| Coleta extraordinária | Conectores → Sincronizar agora (um lote) |
+| Manutenção do vocabulário | Mapa de termos: inclusão individual ou importação em lote, com tipo e peso. Vigente na coleta seguinte |
+| Manutenção dos perfis semânticos | Edição de `lib/server/neuro/segment-profiles.ts` por pull request. Vigente na coleta seguinte |
+| Ajuste de modelo ou de calibração | Variáveis `RADAR_SEMANTICA_MODELO`, `CLAUDE_MODEL`, `RADAR_PESOS`, seguidas de nova publicação |
+| Contingência | `RADAR_MOTOR=regras` |
+| Reinício da base | Com cópia de segurança prévia: remoção de `edital_chunks`, `edital_documentos`, `licitacao_segmentos`, `licitacoes_avaliacoes`, `licitacoes_itens` e `licitacoes`, nessa ordem, e limpeza de `total_coletado` e das chaves de continuidade em `conectores_fonte.config_json` |
+| Diagnóstico | Mensagens de erro da API do Claude e do PNCP são registradas em `sync_runs.mensagem`. Erros de obtenção de documentos informam a região do servidor |
 
-## 15. Testes e verificações
+## 14. Garantia de qualidade
 
 ```sh
-pnpm typecheck   # TypeScript sem emitir arquivos
-pnpm test        # 58 testes (node:test): motor de regras, motor neuro-simbólico, leitura semântica, triagem, módulos de busca
-pnpm build       # build de produção do Next.js
+pnpm typecheck
+pnpm test
+pnpm build
 ```
 
-A CI (`.github/workflows/ci.yml`) roda os três comandos em todo pull request e a cada push na `main`. O projeto não tem linter configurado; o `typecheck` em modo `strict` cumpre a verificação estática.
+O conjunto automatizado contém 58 testes (`node:test`) cobrindo o motor de regras, a composição neuro-simbólica, a validação da saída semântica, a triagem complementar e os módulos de busca e fundamentação. Os testes não dependem de rede: PNCP, modelo e banco são substituídos por dados controlados. A integração contínua (`.github/workflows/ci.yml`) executa verificação de tipos em modo estrito, testes e build a cada pull request e a cada atualização da `main`.
 
-Os testes não chamam rede: o PNCP, o Claude e o banco são substituídos por dados fixos.
+## 15. Segurança
 
-## 16. Segurança
+| Aspecto | Controle |
+|---|---|
+| Credenciais | Exclusivamente em variáveis de ambiente do servidor. Repositório e histórico auditados sem ocorrência de segredos. Arquivos `.env*` excluídos do versionamento, exceto o modelo sem valores |
+| Banco | RLS em todas as tabelas sem políticas públicas; `search_path` fixo; funções de busca sem permissão para papéis públicos |
+| Agendamento | Segredo verificado por comparação em tempo constante |
+| Alteração de dados | Aceita apenas requisições originadas na própria aplicação |
+| Obtenção de documentos | Restrita a domínios do PNCP e limitada em tamanho, prevenindo requisições a endereços internos (SSRF). Envio manual por endereço assinado de uso único, com tipo e tamanho validados |
+| Modelos de linguagem | Conteúdo de terceiros delimitado e declarado como dado; saídas validadas antes da persistência |
+| Acesso ao painel | Aberto, sem autenticação, por decisão de negócio. Qualquer pessoa com o endereço pode consultar dados, alterar a triagem e o vocabulário. A restrição pode ser obtida por proteção de implantação da Vercel ou por autenticação (Supabase Auth) |
+| Rotação | Recomenda-se gerar novas credenciais (Supabase, Anthropic, `CRON_SECRET`) ao assumir o ambiente e revogar as anteriores |
 
-- **Segredos:** nenhuma chave no código nem no histórico do Git (auditado). Os valores ficam só nas variáveis de ambiente. `.env*` está no `.gitignore`, exceto `.env.example`, que não tem valores.
-- **Banco:** RLS ativado em todas as tabelas sem políticas públicas; só o servidor, com `service_role`, acessa. Funções com `search_path` fixo; funções de busca sem permissão para `anon`/`authenticated`.
-- **Coleta agendada:** exige `CRON_SECRET`, comparado em tempo constante.
-- **Rotas que alteram dados:** só aceitam chamadas da própria aplicação (proteção contra requisição forjada de outro site).
-- **Downloads:** o proxy de arquivos só aceita URLs do PNCP e limita o tamanho, para evitar acesso a endereços internos (SSRF).
-- **IA:** o texto dos editais é enviado ao modelo como dado, com instrução explícita para não segui-lo como comando; a saída é validada antes de gravar.
-- **Painel público:** por decisão de negócio não há login. Qualquer pessoa com o endereço pode ver os dados, mudar a triagem e editar o vocabulário. Para restringir, a recomendação é ativar a proteção por senha da Vercel (Deployment Protection) ou incluir autenticação (Supabase Auth) — fora do escopo atual.
-- **Rotação de chaves:** ao assumir o ambiente, gere chaves novas (Supabase secret, `ANTHROPIC_API_KEY`, `CRON_SECRET`) e revogue as anteriores.
+## 16. Limitações e evolução
 
-## 17. Limitações conhecidas
+**Limitações conhecidas**
 
-- A classificação lê o objeto, a informação complementar e, na zona cinzenta, os itens do PNCP. Ela **não lê os anexos** (PDF do edital) para classificar.
-- A leitura semântica depende da API do Claude: custo por coleta, limite de requisições e eventual indisponibilidade. Editais não lidos no tempo do lote ficam para a próxima varredura.
-- O PNCP limita consultas (HTTP 429). A varredura semanal completa pode levar vários lotes.
-- Com coleta semanal e janela de 15 dias, um edital publicado e encerrado entre duas coletas não aparece.
-- PDFs escaneados (imagem sem texto) não permitem busca de termos no leitor; use o download. A leitura pelo Claude funciona, porque o modelo lê a imagem da página.
-- "Resumir" e "Perguntar" enviam até 10 documentos e cerca de 22 MB por consulta; o que passar disso fica de fora e a resposta informa quais arquivos.
-- Os módulos `lib/server/cascade/explain.ts`, `exclusion.ts`, `fusion.ts` e `grounding.ts` (pontuação por item com juiz, exclusão por inferência, fusão de rankings, resposta com evidência obrigatória) e as funções de busca híbrida do banco estão implementados e testados, mas não ligados às telas. São a base para evoluções do motor.
-- A nota de aderência mede compatibilidade do edital com o portfólio. Não é probabilidade de vitória nem comprovação técnica.
+- A classificação considera objeto, informação complementar e, na zona de incerteza, itens. O conteúdo integral do edital não integra a classificação.
+- A leitura semântica depende da disponibilidade, do limite de uso e do custo da API do Claude. Editais não avaliados em um lote são tratados na varredura seguinte.
+- O PNCP aplica limite de requisições e apresenta instabilidade, o que pode estender a varredura por diversos lotes.
+- Com periodicidade semanal e janela de 15 dias, contratações publicadas e encerradas entre duas coletas não são capturadas.
+- A busca textual no leitor não opera em documentos digitalizados sem camada de texto; o resumo e a consulta por IA operam, pois o modelo interpreta a imagem da página.
+- A análise documental considera até dez documentos e cerca de 22 MB por consulta; documentos excedentes são informados na resposta.
+- A aderência expressa compatibilidade com o portfólio; não representa probabilidade de êxito nem conformidade técnica.
 
-## 18. Estrutura de pastas
+**Componentes preparados para evolução**
+
+Os módulos `explain.ts`, `exclusion.ts`, `fusion.ts` e `grounding.ts` em `lib/server/cascade/` implementam avaliação por item com juiz de linguagem, exclusão por inferência textual, fusão de rankings e resposta com fundamentação obrigatória. Em conjunto com as funções de busca híbrida do banco, constituem a base para a classificação por item e para a busca semântica sobre a base histórica. Estão testados e não integrados à interface.
+
+## 17. Organização do código
 
 ```
 app/
-  (workspace)/            Telas: Visão geral, Oportunidades, Triagem, Mapa de termos, Conectores, Settings
-  api/                    Rotas da API (seção 9)
-components/pdf-viewer.tsx Leitor de PDF/DOCX com marcações
+  (workspace)/              Módulos da interface
+  api/                      API da aplicação (seção 10)
+components/pdf-viewer.tsx   Visualizador de documentos
 lib/
-  client/radar.tsx        Componentes e chamadas do lado do navegador
+  client/radar.tsx          Componentes e acesso à API no navegador
   server/
-    ingestion.ts          Coleta do PNCP, lotes, gravação
-    neuro/                Motor neuro-simbólico (seção 5)
-    scoring.ts            Motor de regras e utilidades de texto (seção 6)
-    cascade/              Triagem por contexto e módulos de busca
-    rescore.ts            Recálculo da base
-    claude.ts             Leitura dos anexos com o Claude
-    documents.ts          Download e extração de anexos
-    pncp-files.ts         Arquivos de cada compra no PNCP
-  shared/constants.ts     Segmentos, regiões e status
+    ingestion.ts            Coleta, lotes e persistência
+    neuro/                  Motor neuro-simbólico (seção 7)
+    scoring.ts              Motor de regras e normalização de texto
+    cascade/                Pré-seleção, triagem complementar e módulos de evolução
+    rescore.ts              Recálculo da base
+    claude.ts               Análise documental
+    documents.ts            Obtenção, envio e extração de documentos
+    pncp-files.ts           Documentos da contratação no PNCP
+  shared/constants.ts       Segmentos, regiões e situações de triagem
 supabase/
-  migrations/             Scripts do banco, em ordem (seção 12)
-  seed.sql                Vocabulário inicial
-tests/                    Testes automatizados
-docs/
-  ENTREGA-TI.md           Passo a passo de instalação e checklist de entrega
-  PNCP.md                 Rotas do PNCP usadas e evidências
-public/                   Logos, worker do PDF.js e modelo de importação de termos
-vercel.json               Agenda da coleta semanal
-Dockerfile                Imagem para hospedagem em container
+  migrations/               Esquema do banco (seção 12.2)
+  seed.sql                  Vocabulário inicial
+tests/                      Testes automatizados
+docs/PNCP.md                Contrato das rotas do PNCP utilizadas
+public/                     Identidade visual, worker do PDF.js e modelo de importação
+vercel.json                 Região de execução e agendamento
+Dockerfile                  Imagem para execução em contêiner
 ```
