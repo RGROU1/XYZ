@@ -62,12 +62,12 @@ export default function SettingsPage() {
         </section>
         <section className="msec" id="m5"><h3><span className="k">05</span>Análise do edital</h3>
           <p>A página do edital abre o arquivo original do PNCP, página por página, com as palavras-chave e a evidência marcadas. A busca de termos procura no documento aberto e leva ao trecho.</p>
-          <div className="callout w"><b>Em migração.</b> A leitura dos anexos com perguntas ainda usa a OpenAI. A próxima entrega troca esse fluxo pela leitura completa com a API do Claude.</div>
+          <p>Em "Perguntar aos anexos com IA", o botão Ler anexos baixa os documentos do PNCP e guarda no Supabase. Depois, Resumir edital e Perguntar com IA enviam os anexos completos para a API do Claude, que responde citando o documento e a página de cada informação. Clique na citação para ir ao trecho. Requer a variável ANTHROPIC_API_KEY na Vercel.</p>
         </section>
         <section className="msec" id="m7"><h3><span className="k">06</span>Limites conhecidos</h3>
           <ul style={{ margin: 0, paddingLeft: 20, fontSize: 13.5, display: "grid", gap: 6 }}>
             <li>A aderência olha o texto do objeto. Um item relevante só no termo de referência não pontua até o edital ser lido.</li>
-            <li>PDFs só de imagem (escaneados) não têm texto extraível; precisam de OCR, que ainda não existe.</li>
+            <li>PDFs só de imagem (escaneados) não pontuam na aderência, porque não têm texto extraível. A API do Claude consegue lê-los no resumo e nas perguntas.</li>
             <li>Os dados vêm do PNCP. Prazos e valores podem mudar depois da coleta.</li>
             <li>O painel é público, sem login, por decisão da SisnacMed.</li></ul>
         </section>
