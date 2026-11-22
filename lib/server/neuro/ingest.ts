@@ -89,13 +89,13 @@ export async function neuroClassify(candidates: NeuroCandidate[], terms: Array<N
     slice.forEach((entry, index) => { if (fetched[index].length) items.set(entry.key, fetched[index]); });
   }
   const reread = gray.filter((entry) => items.has(entry.key));
-  let second = { failures: 0, pending: 0 };
+  let second = { failures: 0, pending: 0, lastError: "" };
   const remaining = budgetMs - (Date.now() - started);
   if (reread.length && remaining > 25000) {
     const result = await semanticScores(reread.map((entry) => ({ id: entry.key, text: textWithItems(entry.text, items.get(entry.key)!) })), profiles, remaining);
     // A segunda leitura viu mais informação: ela vale.
     for (const [key, verdict] of result.verdicts) verdicts.set(key, { ...verdict, motivo: `${verdict.motivo} (lidos os itens do edital)`.trim() });
-    second = { failures: result.failures, pending: result.pending };
+    second = { failures: result.failures, pending: result.pending, lastError: result.lastError };
   }
 
   const results = new Map<string, NeuroResult>();
@@ -109,7 +109,7 @@ export async function neuroClassify(candidates: NeuroCandidate[], terms: Array<N
   return {
     provider,
     results,
-    stats: { lidos: first.verdicts.size, reaproveitados: reuse.size, sem_leitura: candidates.length - verdicts.size, zona_cinzenta: gray.length, com_itens: reread.length, falhas: first.failures + second.failures },
+    stats: { lidos: first.verdicts.size, reaproveitados: reuse.size, sem_leitura: candidates.length - verdicts.size, zona_cinzenta: gray.length, com_itens: reread.length, falhas: first.failures + second.failures, erro: (second.lastError || first.lastError || "").slice(0, 300) },
   };
 }
 
