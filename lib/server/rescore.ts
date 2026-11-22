@@ -81,7 +81,11 @@ export async function rescoreAll(preloaded?: { all: TermRow[]; segments: Segment
   const changed: Array<{ id: string; update: Record<string, unknown>; segments: Array<{ segmento_id: string; aderencia_percentual: number }> }> = [];
   let withScore = 0;
   let toReview = 0;
+  let neuroKept = 0;
   for (const row of rows) {
+    // Edital avaliado pelo motor neuro-simbólico: a nota vem da leitura semântica, que o motor de regras não refaz.
+    // Mudança no Mapa de termos vale para ele na próxima coleta, quando ele é lido de novo.
+    if (String((row.analise_json as { versao_motor?: string } | null)?.versao_motor ?? "").startsWith("neuro")) { neuroKept += 1; continue; }
     const text = row.objeto ?? "";
     // O veredito da leitura por contexto (IA) continua valendo quando o vocabulário muda.
     const stored = triageStateOf(row.analise_json);
@@ -129,5 +133,5 @@ export async function rescoreAll(preloaded?: { all: TermRow[]; segments: Segment
   }
   const connector = await readConnector();
   if (connector) await db.from("conectores_fonte").update({ config_json: { ...(connector.config_json ?? {}), vocabulario_assinatura: signature(vocab.all, segments), vocabulario_recalculado_em: new Date().toISOString(), idf } }).eq("id", connector.id);
-  return { total: rows.length, updated: changed.length, withScore, toReview, terms: terms.length, idfTerms: Object.keys(idf).length };
+  return { total: rows.length, neuroKept, updated: changed.length, withScore, toReview, terms: terms.length, idfTerms: Object.keys(idf).length };
 }

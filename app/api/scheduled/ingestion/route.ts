@@ -21,12 +21,28 @@ function authorized(request: NextRequest) {
   return provided.length === expected.length && timingSafeEqual(provided, expected);
 }
 
+/**
+ * Endereço do próximo lote. Usa o domínio de produção (variável de sistema da Vercel), porque o endereço
+ * da própria implantação (xxx-hash.vercel.app) fica atrás da Proteção de Implantação e devolve 401.
+ */
+function chainBase(request: NextRequest) {
+  const explicit = process.env.RADAR_BASE_URL;
+  if (explicit) return explicit.replace(/\/$/, "");
+  const production = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  if (production) return `https://${production}`;
+  return request.nextUrl.origin;
+}
+
 /** Dispara o próximo lote e não espera ele terminar (só a entrega da chamada). */
 async function chainNextBatch(request: NextRequest, next: number) {
-  const url = new URL("/api/scheduled/ingestion", request.nextUrl.origin);
+  const url = new URL("/api/scheduled/ingestion", chainBase(request));
   url.searchParams.set("lote", String(next));
   await new Promise((resolve) => setTimeout(resolve, BATCH_PAUSE_MS));
-  await fetch(url, { headers: { authorization: `Bearer ${process.env.CRON_SECRET}` }, signal: AbortSignal.timeout(3000) }).catch(() => null);
+  // 8 s bastam para o próximo lote ser aceito e registrar a coleta; a resposta completa não é esperada.
+  const status = await fetch(url, { headers: { authorization: `Bearer ${process.env.CRON_SECRET}` }, signal: AbortSignal.timeout(8000) })
+    .then((response) => String(response.status))
+    .catch((error) => (error instanceof Error && error.name === "TimeoutError" ? "aceito" : "falhou"));
+  console.log(`[coleta] lote ${next} disparado em ${url.origin}: ${status}`);
 }
 
 /**
