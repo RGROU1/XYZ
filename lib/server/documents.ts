@@ -88,7 +88,7 @@ function itemName(item: Record<string, unknown>, index: number) {
 
 export async function processOpportunityDocuments(licitacaoId: string) {
   const db = getSupabaseAdmin();
-  const { data: opportunity, error: opportunityError } = await db.from("licitacoes").select("id,chave_unica,objeto,fonte_json").eq("id", licitacaoId).maybeSingle();
+  const { data: opportunity, error: opportunityError } = await db.from("licitacoes").select("id,chave_unica,objeto,fonte_json,analise_json,evidencias_json,termos_encontrados").eq("id", licitacaoId).maybeSingle();
   if (opportunityError || !opportunity) throw new Error("Licitação não encontrada.");
   const source = (opportunity.fonte_json || {}) as Record<string, any>;
   const org = source.orgaoEntidade || {};
@@ -191,10 +191,82 @@ export async function processOpportunityDocuments(licitacaoId: string) {
   }
 
   if (processed) {
-    const score = scoreOpportunity(`${opportunity.objeto}\n${fullTexts.join("\n")}`, terms ?? [], segments);
-    await db.from("licitacoes").update({ segmento_principal_id: score.segmentId, aderencia_percentual: score.score, sinal_em_anexo: newEvidence.length > 0, termos_encontrados: Array.from(new Set([...score.matches.map((term) => term.termo), ...newTerms])), evidencias_json: newEvidence }).eq("id", licitacaoId);
-    await db.from("licitacao_segmentos").delete().eq("licitacao_id", licitacaoId);
-    if (score.all.length) await db.from("licitacao_segmentos").insert(score.all.map((entry) => ({ licitacao_id: licitacaoId, segmento_id: entry.segmentId, aderencia_percentual: entry.score })));
+    await mergeEvidence(licitacaoId, opportunity, fullTexts, terms ?? [], segments, newEvidence, newTerms);
   }
   return { found: attachments.length, processed, skipped: skipped + Math.max(0, attachments.length - MAX_DOCUMENTS), pages: pageTotal };
+}
+
+type Term = { termo: string; peso?: number | null; grupo_vocabulario_id: string; ativo?: boolean | null; tipo?: string | null };
+type Segment = { id: string; nome: string; grupo_vocabulario_id: string | null };
+
+/**
+ * Junta as evidências achadas nos anexos às que já existem. Edital avaliado pelo motor neuro-simbólico mantém
+ * a nota e o segmento da leitura semântica; só os de regras antigas são recalculados pelo texto completo.
+ */
+async function mergeEvidence(licitacaoId: string, opportunity: Record<string, any>, fullTexts: string[], terms: Term[], segments: Segment[], newEvidence: Array<Record<string, string | number>>, newTerms: Set<string>) {
+  const db = getSupabaseAdmin();
+  const previous = Array.isArray(opportunity.evidencias_json) ? opportunity.evidencias_json as Array<Record<string, unknown>> : [];
+  const kept = previous.filter((entry) => !entry.pagina);
+  const termos = Array.from(new Set([...(opportunity.termos_encontrados ?? []), ...newTerms]));
+  const neuro = String(opportunity.analise_json?.versao_motor || "").startsWith("neuro");
+  if (neuro) {
+    await db.from("licitacoes").update({ sinal_em_anexo: newEvidence.length > 0, termos_encontrados: termos, evidencias_json: [...kept, ...newEvidence.slice(0, 30)] }).eq("id", licitacaoId);
+    return;
+  }
+  const score = scoreOpportunity(`${opportunity.objeto}\n${fullTexts.join("\n")}`, terms as any, segments as any);
+  await db.from("licitacoes").update({ segmento_principal_id: score.segmentId, aderencia_percentual: score.score, sinal_em_anexo: newEvidence.length > 0, termos_encontrados: Array.from(new Set([...score.matches.map((term) => term.termo), ...newTerms])), evidencias_json: [...kept, ...newEvidence.slice(0, 30)] }).eq("id", licitacaoId);
+  await db.from("licitacao_segmentos").delete().eq("licitacao_id", licitacaoId);
+  if (score.all.length) await db.from("licitacao_segmentos").insert(score.all.map((entry) => ({ licitacao_id: licitacaoId, segmento_id: entry.segmentId, aderencia_percentual: entry.score })));
+}
+
+export async function ensureBucket() {
+  const db = getSupabaseAdmin();
+  const { data: bucket } = await db.storage.getBucket("licitacoes");
+  if (!bucket) {
+    const { error } = await db.storage.createBucket("licitacoes", { public: false, fileSizeLimit: MAX_BYTES, allowedMimeTypes: ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/octet-stream"] });
+    if (error && !error.message.toLowerCase().includes("already exists")) throw new Error("Não foi possível preparar o armazenamento privado de editais.");
+  }
+}
+
+/**
+ * Processa um arquivo que o usuário enviou pelo Radar (já no bucket privado): extrai o texto, grava os trechos
+ * e registra o documento. Caminho independente do PNCP, para quando o PNCP não entrega o arquivo ao servidor.
+ */
+export async function ingestUploadedDocument(licitacaoId: string, storagePath: string, displayName: string) {
+  const db = getSupabaseAdmin();
+  if (!storagePath.startsWith(`upload/${licitacaoId}/`) || storagePath.includes("..")) throw new Error("Caminho de arquivo inválido.");
+  const { data: opportunity, error: opportunityError } = await db.from("licitacoes").select("id,objeto,analise_json,evidencias_json,termos_encontrados").eq("id", licitacaoId).maybeSingle();
+  if (opportunityError || !opportunity) throw new Error("Licitação não encontrada.");
+  const { data: file, error: downloadError } = await db.storage.from("licitacoes").download(storagePath);
+  if (downloadError || !file) throw new Error("O arquivo enviado não chegou ao armazenamento. Tente enviar de novo.");
+  const buffer = Buffer.from(await file.arrayBuffer());
+  if (buffer.byteLength > MAX_BYTES) throw new Error("Arquivo acima de 20 MB.");
+  const isPdf = buffer.length >= 5 && buffer.subarray(0, 4).toString("ascii") === "%PDF";
+  const isDocx = buffer.length >= 4 && buffer.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+  if (!isPdf && !isDocx) { await db.storage.from("licitacoes").remove([storagePath]); throw new Error("O arquivo não é um PDF nem um DOCX."); }
+  const name = displayName.replace(/[^\p{L}\p{N} ._()\-]+/gu, "_").slice(0, 200) || "Edital enviado";
+  const mimeType = isPdf ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  const sha = createHash("sha256").update(buffer).digest("hex");
+  const { data: terms } = await db.from("mapa_termos").select("termo,peso,grupo_vocabulario_id,ativo,tipo").eq("ativo", true);
+  const { data: segments } = await db.from("segmentos").select("id,nome,grupo_vocabulario_id");
+  const extracted = isPdf ? await extractPdf(buffer) : await extractDocx(buffer);
+  const chunks = extracted.pages.flatMap((page) => splitTextByTokens(page.text).map((content) => ({ page: page.page, section: sectionForText(content), content })));
+  const { data: documentRow, error: documentError } = await db.from("edital_documentos").upsert({ licitacao_id: licitacaoId, documento_nome: name, url_origem: `upload:${storagePath}`, storage_path: storagePath, mime_type: mimeType, sha256: sha, paginas: extracted.pageCount || null, status_processamento: "concluido", mensagem_erro: null }, { onConflict: "licitacao_id,url_origem" }).select("id").single();
+  if (documentError || !documentRow) throw new Error(`Não foi possível registrar o documento: ${documentError?.message ?? "sem resposta"}`);
+  await db.from("edital_chunks").delete().eq("documento_id", documentRow.id);
+  const newEvidence: Array<Record<string, string | number>> = [];
+  const newTerms = new Set<string>();
+  const chunkRows = chunks.map((chunk, chunkIndex) => {
+    const normalizedContent = normalizeTerm(chunk.content);
+    const matched = (terms ?? []).filter((term) => term.tipo !== "exclusao" && normalizedContent.includes(normalizeTerm(term.termo))).map((term) => term.termo);
+    matched.forEach((term) => newTerms.add(term));
+    if (matched.length) newEvidence.push({ termo: matched[0], fonte: name, pagina: chunk.page ?? "sem paginação", secao: chunk.section ?? "seção não identificada", trecho: chunk.content.slice(0, 450) });
+    return { licitacao_id: licitacaoId, documento_id: documentRow.id, documento_nome: name, pagina: chunk.page, secao: chunk.section, chunk_index: chunkIndex, conteudo: chunk.content, destaque_relevante: matched.length > 0 };
+  });
+  for (let offset = 0; offset < chunkRows.length; offset += 50) {
+    const { error } = await db.from("edital_chunks").insert(chunkRows.slice(offset, offset + 50));
+    if (error) throw new Error(`Não foi possível salvar o texto extraído: ${error.message}`);
+  }
+  await mergeEvidence(licitacaoId, opportunity, [chunks.map((chunk) => chunk.content).join("\n")], (terms ?? []) as Term[], (segments ?? []) as Segment[], newEvidence, newTerms);
+  return { id: documentRow.id as string, name, pages: extracted.pageCount, chunks: chunkRows.length };
 }
