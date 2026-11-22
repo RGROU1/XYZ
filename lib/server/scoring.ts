@@ -17,6 +17,23 @@ function searchText(value: string) {
   return normalizeTerm(value).replace(/[^a-z0-9]+/g, " ").trim();
 }
 
+/** Aceita singular e plural de cada palavra ("seringa" acha "seringas"; "injeção" acha "injeções"). */
+function wordPattern(word: string) {
+  if (word.length < 3 || /\d$/.test(word)) return word;
+  const forms = new Set([word, `${word}s`, `${word}es`]);
+  if (word.endsWith("ao")) { forms.add(`${word.slice(0, -2)}oes`); forms.add(`${word.slice(0, -2)}aes`); }
+  if (/[aeo]l$/.test(word)) forms.add(`${word.slice(0, -1)}is`);
+  if (word.endsWith("m")) forms.add(`${word.slice(0, -1)}ns`);
+  if (word.endsWith("s")) forms.add(word.slice(0, -1));
+  return `(?:${Array.from(forms).join("|")})`;
+}
+const patternCache = new Map<string, RegExp>();
+function matcher(needle: string) {
+  let pattern = patternCache.get(needle);
+  if (!pattern) { pattern = new RegExp(` ${needle.split(" ").map(wordPattern).join(" ")} `); patternCache.set(needle, pattern); }
+  return pattern;
+}
+
 function specificity(needle: string) {
   const words = needle.split(" ").length;
   return words >= 3 ? 2.4 : words === 2 ? 1.8 : 1.2;
@@ -38,7 +55,7 @@ export function scoreBySegment(text: string, terms: Term[], segments: Segment[])
     const matched = terms.filter((term) => {
       if (term.grupo_vocabulario_id !== segment.grupo_vocabulario_id) return false;
       const needle = searchText(term.termo);
-      if (!needle || seen.has(needle) || !haystack.includes(` ${needle} `)) return false;
+      if (!needle || seen.has(needle) || !matcher(needle).test(haystack)) return false;
       seen.add(needle);
       return true;
     });
