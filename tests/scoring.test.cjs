@@ -107,13 +107,15 @@ test('termo comum na base pesa menos que termo raro', () => {
 test('raridade não é estimada com menos de 50 editais', () => {
   assert.deepEqual(computeIdf(['a','b'],[term('a')]),{});
 });
-test('análise gravada explica a nota e o descarte auditável é guardado', () => {
+test('análise explica a nota; só entra na base edital com âncora', () => {
   const scores=scoreBySegment('Dispensador de sabonete',[term('dispensário eletrônico'),{...term('dispensador de sabonete'),tipo:'exclusao'}],segments);
   const a=analysisFor(scores,false);
   assert.equal(a.versao_motor,'regras-v3');
   assert.deepEqual(a.exclusoes,['dispensador de sabonete']);
-  assert.equal(worthKeeping(scores),true);
+  assert.equal(worthKeeping(scores),false);
   assert.equal(worthKeeping(scoreBySegment('Serviço de limpeza',[term('dispensário eletrônico')],segments)),false);
+  assert.equal(worthKeeping(scoreBySegment('Material médico hospitalar',[{...term('médico hospitalar'),tipo:'generico'},{...term('hospitalar'),tipo:'contexto'}],segments)),false);
+  assert.equal(worthKeeping(scoreBySegment('Aquisição de dispensário eletrônico',[term('dispensário eletrônico')],segments)),true);
 });
 test('duas âncoras longas chegam a 80%', () => {
   const r=scoreOpportunity('Dispensário eletrônico de medicamentos com armazenamento automatizado de medicamentos',[term('dispensário eletrônico de medicamentos'),term('armazenamento automatizado de medicamentos')],segments);

@@ -218,9 +218,13 @@ export function analysisFor(scores: SegmentScore[], hasIdf: boolean, triagem: un
   };
 }
 
-/** Um edital merece ser guardado quando pontua, vai para Revisar ou foi descartado por uma regra que a equipe precisa poder auditar. */
+/**
+ * Regra de entrada na base: só entra edital com ÂNCORA (produto específico da SisnacMed) em algum segmento.
+ * Palavra solta não puxa edital: genérico sozinho, contexto sozinho e exclusão sem âncora ficam de fora.
+ * O que não tem âncora só entra se a leitura por contexto da IA confirmar (ver cascade/context-triage).
+ */
 export function worthKeeping(scores: SegmentScore[]) {
-  return scores.some((entry) => entry.score > 0 || entry.review || entry.excludedBy.length > 0);
+  return scores.some((entry) => entry.hasAnchor);
 }
 
 export function scoreOpportunity(text: string, terms: Term[], segments: Segment[], idf: IdfMap = {}) {

@@ -1,6 +1,6 @@
 import { getSupabaseAdmin } from "@/lib/server/supabase";
 import { hasAnalysisColumn } from "@/lib/server/rescore";
-import { mergeTriage, passesHealthGate, triageEnabled, triageRecordOf, triageStateOf, TRIAGE_PENDING, type TriageState } from "@/lib/server/cascade/context-triage";
+import { mergeTriage, passesHealthGate, recordFor, triageByContext, triageEnabled, triageRecordOf, triageScore, triageStateOf, type TriageState } from "@/lib/server/cascade/context-triage";
 import { analysisFor, scoreBySegment, worthKeeping, type IdfMap, parsePncpDate, pncpDate, regionForUf, safeNumber } from "@/lib/server/scoring";
 
 const PNCP_OPEN_API = "https://pncp.gov.br/api/consulta/v1/contratacoes/proposta";
@@ -21,7 +21,8 @@ const PAGE_PAUSE_MS = 1200;
 const SWEEP_MAX_DAYS = 7;
 const FETCH_BUDGET_MS = 230000;
 /** Com a triagem por contexto ligada, a leitura do PNCP para mais cedo e deixa tempo para a IA na mesma execução. */
-const FETCH_BUDGET_WITH_TRIAGE_MS = 170000;
+const FETCH_BUDGET_WITH_TRIAGE_MS = 160000;
+const TRIAGE_BUDGET_MS = 75000;
 
 type PncpRow = Record<string, any>;
 type TermRow = { termo: string; peso: number; grupo_vocabulario_id: string; ativo: boolean };
@@ -203,8 +204,8 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
     for (const item of collected) {
       if (item.numeroControlePNCP) uniqueItems.set(String(item.numeroControlePNCP), item);
     }
-    // Guarda o que as regras pontuam e, com a triagem ligada, também o que passa no filtro de saúde
-    // sem termo literal: esses ficam com nota zero e "triagem pendente" até a IA ler o objeto.
+    // Entra na base: (1) edital com âncora; (2) edital da área da saúde sem âncora que a leitura por contexto
+    // da IA confirmar. Palavra solta não basta. O filtro de saúde só decide o que vale mandar para a IA.
     const candidates = Array.from(uniqueItems.values()).map((item) => {
       const text = [item.objetoCompra, item.informacaoComplementar].filter(Boolean).join(" ");
       const scores = scoreBySegment(text, termRows ?? [], segmentRows, idf);
@@ -229,14 +230,20 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
         }
       }
     }
-    // O veredito da IA já dado para um edital é reaproveitado; sem veredito, entra na fila.
-    const normalizedItems = candidates.map(({ item, scores, byRules, probe }) => {
-      const prior = priorTriage.get(probe.chave_unica) ?? null;
-      const state: TriageState | null = prior ?? (!byRules && triageOn ? TRIAGE_PENDING : null);
-      const merged = mergeTriage(scores, triageRecordOf({ triagem_ia: state }));
-      return { item, scores: merged, row: toRow(item, merged, connector.id, withAnalysis, hasIdf, state) };
+    // Sem âncora: reaproveita o veredito já dado; os demais vão para a IA agora. Fica de fora o que ela
+    // não confirmar ou o que não couber no tempo (a próxima varredura lê de novo).
+    const toJudge = candidates.filter(({ byRules, probe }) => !byRules && !priorTriage.has(probe.chave_unica));
+    const judged = toJudge.length ? await triageByContext(toJudge.map(({ probe, text }) => ({ id: probe.chave_unica, text })), TRIAGE_BUDGET_MS) : null;
+    const normalizedItems = candidates.flatMap(({ item, scores, byRules, probe }) => {
+      const verdict = judged?.verdicts.get(probe.chave_unica);
+      const state: TriageState | null = priorTriage.get(probe.chave_unica) ?? (verdict ? recordFor(verdict) : null);
+      const record = triageRecordOf({ triagem_ia: state });
+      if (!byRules && !(record && triageScore(record) > 0)) return [];
+      const merged = mergeTriage(scores, record);
+      if (!byRules && !(merged[0]?.score > 0)) return [];
+      return [{ item, scores: merged, byRules, row: toRow(item, merged, connector.id, withAnalysis, hasIdf, state) }];
     });
-    newCount = keys.filter((key) => !priorStatuses.has(key)).length;
+    newCount = normalizedItems.filter(({ row }) => !priorStatuses.has(row.chave_unica)).length;
     const rows = normalizedItems.map(({ row }) => ({ ...row, status_triagem: priorStatuses.get(row.chave_unica) || "nova" }));
     let saved: Array<{ id: string; chave_unica: string }> = [];
     for (let offset = 0; offset < rows.length; offset += 100) {
@@ -261,11 +268,12 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
       if (error) throw new Error(`Erro ao gravar a classificação por segmento: ${error.message}`);
     }
 
-    const byRulesCount = candidates.filter((candidate) => candidate.byRules).length;
+    const byRulesCount = normalizedItems.filter((entry) => entry.byRules).length;
     const forTriage = normalizedItems.length - byRulesCount;
+    const sentToAi = toJudge.length;
     const finished = new Date().toISOString();
-    await db.from("conectores_fonte").update({ status: "conectado", ativo: true, ultima_sincronizacao: finished, total_coletado: Number(connector.total_coletado || 0) + newCount, ultima_mensagem: null, config_json: { ...config, scan_day: scanDay, horizon_days: SEARCH_HORIZON_DAYS, modalities: MODALITIES, cursors, scan_complete: scanComplete, sweep_started: sweepStart, sweep_date_final: dateFinal, ultima_rodada: { recebidos: received, unicos: uniqueItems.size, com_aderencia: byRulesCount, para_triagem_ia: forTriage, novos: newCount, paginas: pagesRead } } }).eq("id", connector.id);
-    await db.from("sync_runs").update({ status: "concluida", itens_recebidos: received, itens_novos: newCount, concluida_em: finished, mensagem: `${received} retornados em ${pagesRead} páginas; ${byRulesCount} com termo do Mapa de termos e prazo aberto${forTriage ? ", " + forTriage + " da área da saúde sem termo literal, para a leitura por contexto da IA" : ""}, gravados; ${newCount} novos. ${progress(cursors)}. ${rateLimited ? "PNCP limitou as consultas; a varredura continua na próxima rodada" : scanComplete ? "Varredura completa concluída; a próxima rodada começa outra" : "A varredura continua na próxima rodada"}. Encerramento até ${dateFinal}.` }).eq("id", run.id);
+    await db.from("conectores_fonte").update({ status: "conectado", ativo: true, ultima_sincronizacao: finished, total_coletado: Number(connector.total_coletado || 0) + newCount, ultima_mensagem: null, config_json: { ...config, scan_day: scanDay, horizon_days: SEARCH_HORIZON_DAYS, modalities: MODALITIES, cursors, scan_complete: scanComplete, sweep_started: sweepStart, sweep_date_final: dateFinal, ultima_rodada: { recebidos: received, unicos: uniqueItems.size, com_ancora: byRulesCount, enviados_ia: sentToAi, confirmados_ia: forTriage, novos: newCount, paginas: pagesRead } } }).eq("id", connector.id);
+    await db.from("sync_runs").update({ status: "concluida", itens_recebidos: received, itens_novos: newCount, concluida_em: finished, mensagem: `${received} retornados em ${pagesRead} páginas; ${byRulesCount} com âncora do Mapa de termos e prazo aberto${sentToAi ? ", " + forTriage + " de " + sentToAi + " da área da saúde sem âncora confirmados pela leitura por contexto da IA" : ""}, gravados; ${newCount} novos. ${progress(cursors)}. ${rateLimited ? "PNCP limitou as consultas; a varredura continua na próxima rodada" : scanComplete ? "Varredura completa concluída; a próxima rodada começa outra" : "A varredura continua na próxima rodada"}. Encerramento até ${dateFinal}.` }).eq("id", run.id);
     return { runId: run.id, received, newCount, saved: rows.length, pagesRead, finishedAt: finished, scanComplete };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Falha inesperada na sincronização PNCP.";
