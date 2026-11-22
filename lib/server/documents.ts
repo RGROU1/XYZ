@@ -67,7 +67,10 @@ export async function fetchPncpFile(url: URL) {
   let nextUrl = url;
   for (let redirects = 0; redirects <= 5; redirects += 1) {
     if (!allowedPncpUrl(nextUrl.toString())) throw new Error("O PNCP redirecionou o anexo para um domínio não autorizado.");
-    const response = await fetch(nextUrl, { cache: "no-store", signal: AbortSignal.timeout(45000), redirect: "manual", headers: { accept: "application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/octet-stream" } });
+    const get = () => fetch(nextUrl, { cache: "no-store", signal: AbortSignal.timeout(45000), redirect: "manual", headers: { accept: "application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/octet-stream" } });
+    let response = await get();
+    // Uma nova tentativa quando o PNCP responde 5xx (instabilidade passageira).
+    if (response.status >= 500) { await new Promise((resolve) => setTimeout(resolve, 1500)); response = await get(); }
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
       if (!location || redirects === 5) throw new Error("Redirecionamento inválido ao baixar o anexo.");
@@ -95,7 +98,10 @@ export async function processOpportunityDocuments(licitacaoId: string) {
   if (!/^\d{14}$/.test(cnpj) || !year || !sequence) throw new Error("Os dados do processo no PNCP não permitem consultar os anexos.");
 
   const attachmentsUrl = `https://pncp.gov.br/pncp-api/v1/orgaos/${cnpj}/compras/${year}/${sequence}/arquivos`;
-  const response = await fetch(attachmentsUrl, { headers: { accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(20000) });
+  const fetchList = (url: string) => fetch(url, { headers: { accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(20000) });
+  let response = await fetchList(attachmentsUrl);
+  // 5xx: espera e tenta o endereço alternativo do mesmo serviço.
+  if (response.status >= 500) { await new Promise((resolve) => setTimeout(resolve, 1500)); response = await fetchList(attachmentsUrl.replace("/pncp-api/v1/", "/api/pncp/v1/")); }
   if (!response.ok) throw new Error(`PNCP não forneceu a lista de anexos (HTTP ${response.status}).`);
   const body = await response.json();
   const attachments: Array<Record<string, any>> = Array.isArray(body) ? body : Array.isArray(body.data) ? body.data : [];

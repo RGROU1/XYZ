@@ -24,18 +24,22 @@ export async function listPncpFiles(ref: PncpRef): Promise<PncpFile[]> {
   const urls = [pncpFilesUrl(ref), `https://pncp.gov.br/api/pncp/v1/orgaos/${ref.cnpj}/compras/${ref.year}/${ref.sequence}/arquivos`];
   let body: unknown = null;
   let lastError = "";
-  for (const url of urls) {
-    try {
-      const response = await fetch(url, { headers: { accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(15000) });
-      if (response.status === 404) return [];
-      if (!response.ok) { lastError = `HTTP ${response.status}`; continue; }
-      body = await response.json();
-      break;
-    } catch (error) {
-      lastError = error instanceof Error && error.name === "TimeoutError" ? "o PNCP não respondeu em 15 s" : error instanceof Error ? error.message : String(error);
+  // Cada endereço até 2 vezes; 5xx e falha de rede do PNCP costumam ser passageiros.
+  outer: for (const url of urls) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (attempt) await new Promise((resolve) => setTimeout(resolve, 1500));
+      try {
+        const response = await fetch(url, { headers: { accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(12000) });
+        if (response.status === 404) return [];
+        if (!response.ok) { lastError = `HTTP ${response.status}`; if (response.status >= 500 || response.status === 429) continue; break; }
+        body = await response.json();
+        break outer;
+      } catch (error) {
+        lastError = error instanceof Error && error.name === "TimeoutError" ? "o PNCP não respondeu em 12 s" : error instanceof Error ? error.message : String(error);
+      }
     }
   }
-  if (body === null) throw new Error(`O PNCP não forneceu a lista de arquivos (${lastError}).`);
+  if (body === null) throw new Error(`O PNCP não forneceu a lista de arquivos (${lastError}; servidor ${process.env.VERCEL_REGION || "local"}).`);
   const data = body as { data?: Array<Record<string, any>> } | Array<Record<string, any>>;
   const items: Array<Record<string, any>> = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
   return items
