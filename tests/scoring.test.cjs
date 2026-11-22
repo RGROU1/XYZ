@@ -11,7 +11,7 @@ for (const [source, filename] of [['lib/shared/constants.ts','constants.cjs'], [
   const output = ts.transpileModule(input, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   fs.writeFileSync(path.join(temporary, filename), output);
 }
-const { scoreOpportunity } = require(path.join(temporary,'scoring.cjs'));
+const { scoreOpportunity, computeIdf, analysisFor, scoreBySegment, worthKeeping, containsTerm } = require(path.join(temporary,'scoring.cjs'));
 const segments = [{ id:'dispensarios', nome:'Dispensários', grupo_vocabulario_id:'dispensarios' }];
 const term = (termo) => ({ termo, peso:1, grupo_vocabulario_id:'dispensarios' });
 test.after(() => fs.rmSync(temporary,{recursive:true,force:true}));
@@ -27,7 +27,7 @@ test('normaliza acentos, caixa e pontuação', () => {
   assert.equal(result.segmentId,'dispensarios');
 });
 test('termos genéricos isolados não recebem alta aderência', () => {
-  assert.ok(scoreOpportunity('Etiquetas RFID para biblioteca',[{...term('RFID'),tipo:'contexto'}],segments).score<=25);
+  assert.ok(scoreOpportunity('Etiquetas RFID para biblioteca',[{...term('RFID'),tipo:'contexto'}],segments).score<=10);
 });
 test('siglas respeitam limites das palavras', () => {
   assert.equal(scoreOpportunity('Arquivo rssfeed do sistema',[term('RSS')],segments).score,0);
@@ -58,13 +58,64 @@ test('serviço de refeições não equivale à compra de equipamentos de cozinha
   assert.ok(result.score<30);
 });
 
-test('termo de exclusão zera o segmento mesmo com âncora', () => {
+test('exclusão semântica com âncora limita a 40% e manda para Revisar', () => {
   const r=scoreOpportunity('Dispensário eletrônico e dispensador de sabonete',[term('dispensário eletrônico'),{...term('dispensador de sabonete'),tipo:'exclusao'}],segments);
-  assert.equal(r.score,0);
+  assert.ok(r.score<=40);
+  assert.equal(r.review,true);
+  assert.equal(r.band,'revisar');
+  assert.equal(r.reasons[0],'exclusao_em_conflito');
 });
-test('contexto sozinho fica no teto de 25%', () => {
+test('exclusão semântica sem âncora zera', () => {
+  const r=scoreOpportunity('Dispensador de sabonete para banheiros',[term('dispensário eletrônico'),{...term('dispensador de sabonete'),tipo:'exclusao'}],segments);
+  assert.equal(r.score,0);
+  assert.equal(r.reasons[0],'exclusao_semantica');
+});
+test('exclusão absoluta zera mesmo com âncora', () => {
+  const r=scoreOpportunity('Dispensário eletrônico veterinário',[term('dispensário eletrônico'),{...term('veterinário'),tipo:'exclusao',forca_exclusao:'absoluta'}],segments);
+  assert.equal(r.score,0);
+  assert.equal(r.review,false);
+  assert.equal(r.reasons[0],'exclusao_absoluta');
+});
+test('contexto sozinho não pontua', () => {
   const r=scoreOpportunity('Armário inteligente com dispensação unitária e controle unitário de medicamentos',[{...term('armário inteligente'),tipo:'contexto'},{...term('dispensação unitária'),tipo:'contexto'},{...term('controle unitário de medicamentos'),tipo:'contexto'}],segments);
-  assert.equal(r.score,25);
+  assert.equal(r.score,0);
+  assert.equal(r.reasons[0],'so_contexto');
+});
+test('genérico sozinho vale 10% e vai para Revisar', () => {
+  const r=scoreOpportunity('Aquisição de equipamentos médicos diversos',[term('dispensário eletrônico'),{...term('equipamentos médicos'),tipo:'generico'}],segments);
+  assert.equal(r.score,10);
+  assert.equal(r.review,true);
+  assert.equal(r.band,'revisar');
+});
+test('genérico não soma pontos quando há âncora', () => {
+  const base=scoreOpportunity('Dispensário eletrônico e equipamentos médicos',[term('dispensário eletrônico')],segments).score;
+  const withGeneric=scoreOpportunity('Dispensário eletrônico e equipamentos médicos',[term('dispensário eletrônico'),{...term('equipamentos médicos'),tipo:'generico'}],segments).score;
+  assert.equal(base,withGeneric);
+});
+test('hífen e plural casam: médico-hospitalares acha médico hospitalar', () => {
+  assert.equal(containsTerm('Aquisição de equipamentos médico-hospitalares','médico hospitalar'),true);
+});
+test('termo comum na base pesa menos que termo raro', () => {
+  const texts=[...Array.from({length:60},(_,i)=>'Aquisição de material hospitalar lote '+i),'Dispensário eletrônico'];
+  const idf=computeIdf(texts,[term('material hospitalar'),term('dispensário eletrônico')]);
+  assert.ok(idf['material hospitalar']<idf['dispensario eletronico']);
+  assert.ok(idf['material hospitalar']>=0.25);
+  const common=scoreOpportunity('Material hospitalar',[term('material hospitalar')],segments,idf).score;
+  const rare=scoreOpportunity('Dispensário eletrônico',[term('dispensário eletrônico')],segments,idf).score;
+  assert.ok(common<rare);
+});
+test('raridade não é estimada com menos de 50 editais', () => {
+  assert.deepEqual(computeIdf(['a','b'],[term('a')]),{});
+});
+test('análise explica a nota; só entra na base edital com âncora', () => {
+  const scores=scoreBySegment('Dispensador de sabonete',[term('dispensário eletrônico'),{...term('dispensador de sabonete'),tipo:'exclusao'}],segments);
+  const a=analysisFor(scores,false);
+  assert.equal(a.versao_motor,'regras-v3');
+  assert.deepEqual(a.exclusoes,['dispensador de sabonete']);
+  assert.equal(worthKeeping(scores),false);
+  assert.equal(worthKeeping(scoreBySegment('Serviço de limpeza',[term('dispensário eletrônico')],segments)),false);
+  assert.equal(worthKeeping(scoreBySegment('Material médico hospitalar',[{...term('médico hospitalar'),tipo:'generico'},{...term('hospitalar'),tipo:'contexto'}],segments)),false);
+  assert.equal(worthKeeping(scoreBySegment('Aquisição de dispensário eletrônico',[term('dispensário eletrônico')],segments)),true);
 });
 test('duas âncoras longas chegam a 80%', () => {
   const r=scoreOpportunity('Dispensário eletrônico de medicamentos com armazenamento automatizado de medicamentos',[term('dispensário eletrônico de medicamentos'),term('armazenamento automatizado de medicamentos')],segments);

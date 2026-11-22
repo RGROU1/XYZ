@@ -34,10 +34,12 @@ export async function POST(request: NextRequest) {
   const term = typeof body.term === "string" ? body.term.trim().replace(/\s+/g, " ") : "";
   const weight = Number(body.weight ?? 1);
   const kind = body.tipo === undefined ? "ancora" : body.tipo;
-  if (!["ancora", "contexto", "exclusao"].includes(kind)) return NextResponse.json({ error: "Tipo deve ser ancora, contexto ou exclusao." }, { status: 400 });
+  if (!["ancora", "contexto", "exclusao", "generico"].includes(kind)) return NextResponse.json({ error: "Tipo deve ser ancora, contexto, generico ou exclusao." }, { status: 400 });
+  const strength = body.forca_exclusao;
+  if (strength !== undefined && !["absoluta", "semantica"].includes(strength)) return NextResponse.json({ error: "Força da exclusão deve ser absoluta ou semantica." }, { status: 400 });
   if (!validGroup(group) || !term || term.length > 200 || /[\u0000-\u001F]/.test(term) || !Number.isFinite(weight) || weight < 0.01 || weight > 9.99) return NextResponse.json({ error: "Grupo, termo (até 200 caracteres) ou peso inválido." }, { status: 400 });
   try {
-    const { data, error } = await getSupabaseAdmin().from("mapa_termos").insert({ grupo_vocabulario_id: group, termo: term, peso: weight, tipo: kind, origem: "manual" }).select("id,grupo_vocabulario_id,termo,ativo,peso,origem,tipo,observacao,created_at").single();
+    const { data, error } = await getSupabaseAdmin().from("mapa_termos").insert({ grupo_vocabulario_id: group, termo: term, peso: weight, tipo: kind, origem: "manual", ...(strength ? { forca_exclusao: strength } : {}) }).select("id,grupo_vocabulario_id,termo,ativo,peso,origem,tipo,observacao,created_at").single();
     if (error) return NextResponse.json({ error: error.code === "23505" ? "Esse termo já existe no grupo." : error.message.includes("Limite de 150") ? error.message : "Não foi possível salvar o termo." }, { status: error.code === "23505" ? 409 : 400 });
     return NextResponse.json({ term: data }, { status: 201 });
   } catch {
