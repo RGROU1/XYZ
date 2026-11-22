@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/server/supabase";
 import { rejectCrossSiteMutation } from "@/lib/server/http";
+import { rescoreIfVocabularyChanged } from "@/lib/server/rescore";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 120;
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -10,14 +12,18 @@ export async function GET(request: NextRequest, { params }: Context) {
   const { id } = await params;
   try {
     const db = getSupabaseAdmin();
-    const [opportunity, docs, segments] = await Promise.all([
+    // Termo novo ou alterado no Supabase: recalcula a base antes de mostrar a nota deste edital.
+    await rescoreIfVocabularyChanged().catch(() => null);
+    const [opportunity, docs, segments, vocab] = await Promise.all([
       db.from("licitacoes").select("*").eq("id", id).maybeSingle(),
       db.from("edital_documentos").select("id,documento_nome,url_origem,status_processamento,paginas,mensagem_erro").eq("licitacao_id", id).order("created_at", { ascending: true }),
       db.from("licitacao_segmentos").select("segmento_id,aderencia_percentual,segmentos(nome,cor_hex)").eq("licitacao_id", id).order("aderencia_percentual", { ascending: false }),
+      db.from("mapa_termos").select("termo,grupo_vocabulario_id").eq("ativo", true).neq("tipo", "exclusao"),
     ]);
     if (opportunity.error || !opportunity.data) return NextResponse.json({ error: "Licitação não encontrada." }, { status: 404 });
     if (docs.error || segments.error) return NextResponse.json({ error: "Não foi possível carregar detalhes dos anexos." }, { status: 503 });
-    return NextResponse.json({ opportunity: opportunity.data, documents: docs.data ?? [], segments: segments.data ?? [] }, { headers: { "cache-control": "no-store" } });
+    // Vocabulário ativo inteiro: o documento é marcado com todos os termos do Mapa de termos, não só os achados no objeto.
+    return NextResponse.json({ opportunity: opportunity.data, documents: docs.data ?? [], segments: segments.data ?? [], vocabulary: (vocab.data ?? []).map((row) => ({ termo: row.termo, grupo: row.grupo_vocabulario_id })) }, { headers: { "cache-control": "no-store" } });
   } catch {
     return NextResponse.json({ error: "Supabase indisponível ou ainda sem configuração inicial." }, { status: 503 });
   }
