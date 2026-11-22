@@ -1,3 +1,4 @@
+import { refFromControl } from "./pncp-files";
 import { createHash } from "node:crypto";
 import { splitTextByTokens } from "@/lib/server/text-chunking";
 import mammoth from "mammoth";
@@ -94,7 +95,9 @@ export async function processOpportunityDocuments(licitacaoId: string) {
   const org = source.orgaoEntidade || {};
   const cnpj = String(org.cnpj || String(opportunity.chave_unica).split("-")[0] || "").replace(/\D/g, "");
   const year = Number(source.anoCompra || String(opportunity.chave_unica).match(/\/(\d{4})$/)?.[1] || 0);
-  const sequence = Number(source.sequencialCompra || String(opportunity.chave_unica).match(/-(\d+)\/\d{4}$/)?.[1] || 0);
+  const fallbackSequence = Number(source.sequencialCompra || String(opportunity.chave_unica).match(/-(\d+)\/\d{4}$/)?.[1] || 0);
+  const official = refFromControl(source.numeroControlePNCP) ?? refFromControl(opportunity.chave_unica);
+  const sequence = official?.sequence ?? fallbackSequence;
   if (!/^\d{14}$/.test(cnpj) || !year || !sequence) throw new Error("Os dados do processo no PNCP não permitem consultar os anexos.");
 
   const attachmentsUrl = `https://pncp.gov.br/pncp-api/v1/orgaos/${cnpj}/compras/${year}/${sequence}/arquivos`;
