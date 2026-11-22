@@ -1,5 +1,6 @@
 import { getSupabaseAdmin } from "@/lib/server/supabase";
-import { scoreBySegment, parsePncpDate, pncpDate, regionForUf, safeNumber } from "@/lib/server/scoring";
+import { hasAnalysisColumn } from "@/lib/server/rescore";
+import { analysisFor, scoreBySegment, worthKeeping, type IdfMap, parsePncpDate, pncpDate, regionForUf, safeNumber } from "@/lib/server/scoring";
 
 const PNCP_OPEN_API = "https://pncp.gov.br/api/consulta/v1/contratacoes/proposta";
 const PAGE_SIZE = 50;
@@ -62,7 +63,7 @@ async function fetchPncpPage(page: number, dateFinal: string, modality: number) 
   throw lastError instanceof Error ? lastError : new Error("Falha ao consultar o PNCP.");
 }
 
-function toRow(item: PncpRow, scores: ReturnType<typeof scoreBySegment>, connectorId: string) {
+function toRow(item: PncpRow, scores: ReturnType<typeof scoreBySegment>, connectorId: string, withAnalysis: boolean, hasIdf: boolean) {
   const org = item.orgaoEntidade ?? {};
   const unit = item.unidadeOrgao ?? {};
   const key = String(item.numeroControlePNCP ?? "").trim();
@@ -77,7 +78,8 @@ function toRow(item: PncpRow, scores: ReturnType<typeof scoreBySegment>, connect
   const object = String(item.objetoCompra || "").trim() || "Objeto não informado";
   const extra = String(item.informacaoComplementar || "").trim();
   const evidenceText = [object, extra].filter(Boolean).join("\n\n");
-  const bestTerms = primary?.terms ?? [];
+  const keep = Boolean(primary && (primary.score > 0 || primary.review));
+  const bestTerms = keep ? primary.terms : [];
   const excerpt = evidenceText.slice(0, 450);
   return {
     chave_unica: controlKey,
@@ -92,13 +94,14 @@ function toRow(item: PncpRow, scores: ReturnType<typeof scoreBySegment>, connect
     data_abertura: parsePncpDate(item.dataAberturaProposta || item.dataPublicacaoPncp),
     data_encerramento: parsePncpDate(item.dataEncerramentoProposta, true),
     url_edital: detailUrl,
-    segmento_principal_id: primary && primary.score > 0 ? primary.segmentId : null,
+    segmento_principal_id: keep ? primary.segmentId : null,
     aderencia_percentual: primary?.score ?? 0,
     sinal_em_anexo: false,
     termos_encontrados: bestTerms,
     evidencias_json: bestTerms.map((term) => ({ termo: term, fonte: "objeto da contratação no PNCP", trecho: excerpt })),
     modalidade: item.modalidadeNome ? String(item.modalidadeNome) : null,
     fonte_json: item,
+    ...(withAnalysis ? { analise_json: analysisFor(scores, hasIdf) } : {}),
   };
 }
 
@@ -115,10 +118,14 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
   const started = new Date().toISOString();
   const { data: connector, error: connectorError } = await db.from("conectores_fonte").select("id,total_coletado,config_json").eq("codigo", "pncp").maybeSingle();
   if (connectorError || !connector) throw new Error("O conector PNCP não está registrado. Execute primeiro supabase/schema.sql.");
-  const { data: termRows, error: termError } = await db.from("mapa_termos").select("termo,peso,grupo_vocabulario_id,ativo,tipo").eq("ativo", true);
+  const { data: termRows, error: termError } = await db.from("mapa_termos").select("*").eq("ativo", true);
   if (termError) throw new Error("Não foi possível ler o mapa de termos do Supabase.");
   const { data: segmentRows, error: segmentError } = await db.from("segmentos").select("id,nome,grupo_vocabulario_id");
   if (segmentError || !segmentRows?.length) throw new Error("Não foi possível ler os segmentos do Supabase.");
+  const storedIdfMap = (connector.config_json as Record<string, unknown> | null)?.idf;
+  const idf: IdfMap = storedIdfMap && typeof storedIdfMap === "object" ? storedIdfMap as IdfMap : {};
+  const hasIdf = Object.keys(idf).length > 0;
+  const withAnalysis = await hasAnalysisColumn();
 
   const { data: run, error: runError } = await db.from("sync_runs").insert({ conector_id: connector.id, origem: origin, status: "executando", iniciada_em: started }).select("id").single();
   if (runError) throw new Error("Não foi possível iniciar o registro da sincronização. Verifique se supabase/schema.sql foi aplicado.");
@@ -191,9 +198,9 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
     }
     const normalizedItems = Array.from(uniqueItems.values()).map((item) => {
       const text = [item.objetoCompra, item.informacaoComplementar].filter(Boolean).join(" ");
-      const scores = scoreBySegment(text, termRows ?? [], segmentRows);
-      return { item, scores, row: toRow(item, scores, connector.id) };
-    }).filter(({ row }) => row.aderencia_percentual > 0 && row.data_encerramento && Date.parse(row.data_encerramento) > now && row.chave_unica.length > 5);
+      const scores = scoreBySegment(text, termRows ?? [], segmentRows, idf);
+      return { item, scores, row: toRow(item, scores, connector.id, withAnalysis, hasIdf) };
+    }).filter(({ row, scores }) => worthKeeping(scores) && row.data_encerramento && Date.parse(row.data_encerramento) > now && row.chave_unica.length > 5);
 
     const keys = normalizedItems.map(({ row }) => row.chave_unica);
     const priorStatuses = new Map<string, string>();

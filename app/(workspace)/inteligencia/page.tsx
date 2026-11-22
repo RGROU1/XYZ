@@ -5,7 +5,7 @@ import { Pause, Play, Plus, Search, Target, Upload, X } from "lucide-react";
 import { Err as ApiError, useRadar } from "@/lib/client/radar";
 import { SEGMENTS } from "@/lib/shared/constants";
 
-type Kind = "ancora" | "contexto" | "exclusao";
+type Kind = "ancora" | "contexto" | "exclusao" | "generico";
 type Term = { id: string; grupo_vocabulario_id: string; termo: string; ativo: boolean; peso: number; origem: string; tipo: Kind; created_at: string };
 type TermResponse = { terms: Term[]; limits: Record<string, { used: number; maximum: number }> };
 
@@ -13,7 +13,8 @@ type TermResponse = { terms: Term[]; limits: Record<string, { used: number; maxi
 const KINDS: Array<{ id: Kind; label: string; hint: string }> = [
   { id: "ancora", label: "Encontrar", hint: "Prova que o edital pede o produto" },
   { id: "contexto", label: "Reforçar", hint: "Soma pontos só junto com um termo Encontrar" },
-  { id: "exclusao", label: "Excluir", hint: "Zera a aderência do segmento quando aparece" },
+  { id: "generico", label: "Genérico", hint: "Sozinho vale 10% e vai para Revisar; não soma pontos" },
+  { id: "exclusao", label: "Excluir", hint: "Sem termo Encontrar, zera; junto com Encontrar, limita a 40% e vai para Revisar" },
 ];
 
 export default function TermsMapPage() {

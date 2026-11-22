@@ -22,8 +22,12 @@ export async function PATCH(request: NextRequest, { params }: Context) {
     update.peso = weight;
   }
   if (body.tipo !== undefined) {
-    if (!["ancora", "contexto", "exclusao"].includes(body.tipo)) return NextResponse.json({ error: "Tipo deve ser ancora, contexto ou exclusao." }, { status: 400 });
+    if (!["ancora", "contexto", "exclusao", "generico"].includes(body.tipo)) return NextResponse.json({ error: "Tipo deve ser ancora, contexto, generico ou exclusao." }, { status: 400 });
     update.tipo = body.tipo;
+  }
+  if (body.forca_exclusao !== undefined) {
+    if (!["absoluta", "semantica"].includes(body.forca_exclusao)) return NextResponse.json({ error: "Força da exclusão deve ser absoluta ou semantica." }, { status: 400 });
+    update.forca_exclusao = body.forca_exclusao;
   }
   if (!Object.keys(update).length) return NextResponse.json({ error: "Nenhuma alteração válida informada." }, { status: 400 });
   try {
