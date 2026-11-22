@@ -36,7 +36,8 @@ function pncpIds(item: PncpRow) {
   const key = String(item.numeroControlePNCP ?? "").trim();
   const cnpj = String(item.orgaoEntidade?.cnpj ?? key.split("-")[0] ?? "");
   const year = Number(item.anoCompra || key.match(/\/(\d{4})$/)?.[1] || new Date().getFullYear());
-  const sequence = Number(item.sequencialCompra || key.match(/-(\d+)\/\d{4}$/)?.[1] || 0);
+  const official = key.match(/^\d{14}-\d+-(\d+)\/\d{4}$/);
+  const sequence = Number(official?.[1] || item.sequencialCompra || 0);
   return { cnpj, year, sequence };
 }
 
