@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getOpenAIClient, getSupabaseAdmin, hasOpenAIConfig, hasSupabaseConfig } from "@/lib/server/supabase";
+import { getSupabaseAdmin, hasSupabaseConfig } from "@/lib/server/supabase";
+import { CLAUDE_MODEL, getClaudeClient, hasClaudeConfig } from "@/lib/server/claude";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,14 +34,14 @@ export async function GET(request: NextRequest) {
     checks.push({ code: "pncp", name: "PNCP", status: "erro", detail: "A API pública não respondeu durante a verificação.", checkedAt });
   }
 
-  if (!hasOpenAIConfig()) {
-    checks.push({ code: "openai", name: "OpenAI · embeddings e Q&A", status: "desconectado", detail: "Configure OPENAI_API_KEY para embeddings e perguntas documentais.", checkedAt });
+  if (!hasClaudeConfig()) {
+    checks.push({ code: "claude", name: "API do Claude · leitura de anexos", status: "desconectado", detail: "Falta cadastrar ANTHROPIC_API_KEY nas variáveis de ambiente da Vercel.", checkedAt });
   } else {
     try {
-      await getOpenAIClient().models.retrieve("text-embedding-3-small", { timeout: 8000, maxRetries: 0 });
-      checks.push({ code: "openai", name: "OpenAI · embeddings e Q&A", status: "conectado", detail: "A API aceitou a chave e confirmou o modelo text-embedding-3-small; a verificação não gera embeddings.", checkedAt });
+      await getClaudeClient().models.retrieve(CLAUDE_MODEL, {}, { timeout: 8000, maxRetries: 0 });
+      checks.push({ code: "claude", name: "API do Claude · leitura de anexos", status: "conectado", detail: `A API aceitou a chave e confirmou o modelo ${CLAUDE_MODEL}; a verificação não consome tokens.`, checkedAt });
     } catch {
-      checks.push({ code: "openai", name: "OpenAI · embeddings e Q&A", status: "erro", detail: "A chave está configurada, mas a API não confirmou o modelo de embeddings.", checkedAt });
+      checks.push({ code: "claude", name: "API do Claude · leitura de anexos", status: "erro", detail: `A chave está cadastrada, mas a API não confirmou o modelo ${CLAUDE_MODEL}. Confira se a chave é válida e tem crédito.`, checkedAt });
     }
   }
   return NextResponse.json({ checks }, { headers: { "cache-control": "no-store" } });

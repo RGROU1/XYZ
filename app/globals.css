@@ -867,3 +867,4 @@ button.uc-x:hover{outline:2px solid var(--ag);outline-offset:1px}
 @media (max-width:760px){.ag-f{flex-direction:column;align-items:stretch}.ag-f .btn{justify-content:center}}
 .kw-more{display:grid;gap:6px;margin-top:6px}.kw-more small{color:var(--muted);font-size:12px;font-weight:600}
 .kw-more div{display:flex;flex-wrap:wrap;gap:6px}.kw-more button.pchip{cursor:pointer}.kw-more button.pchip:hover{border-color:var(--red)}
+a.nt-import{margin-left:14px;text-decoration:none}

@@ -9,7 +9,6 @@ export const maxDuration = 300;
 export async function POST(request: NextRequest, { params }: Context) {
   const originError = rejectCrossSiteMutation(request);
   if (originError) return originError;
-  if (!process.env.OPENAI_API_KEY) return NextResponse.json({ error: "Configure OPENAI_API_KEY para gerar embeddings." }, { status: 503 });
   try {
     const { id } = await params;
     return NextResponse.json({ ok: true, ...await processOpportunityDocuments(id) });

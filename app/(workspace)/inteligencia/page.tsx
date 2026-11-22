@@ -97,7 +97,7 @@ export default function TermsMapPage() {
     try {
       const form = new FormData(); form.set("group", group); form.set("file", file);
       const body = await call("/api/terms/import", { method: "POST", body: form });
-      setNotice({ ok: true, text: `Importação concluída: ${String(body.imported ?? 0)} termos importados, ${String(body.invalid ?? 0)} ignorados.` });
+      setNotice({ ok: true, text: `Importação concluída: ${String(body.imported ?? 0)} termos novos, ${String(body.existing ?? 0)} já estavam na categoria, ${String(body.invalid ?? 0)} com erro.` });
       await load(); changed();
     } catch (cause) { setNotice({ ok: false, text: cause instanceof Error ? cause.message : "Não foi possível importar o arquivo." }); }
     finally { setBusy(null); if (fileInput.current) fileInput.current.value = ""; }
@@ -118,7 +118,7 @@ export default function TermsMapPage() {
       <div className="nt-tools">
         <label className="nt-filter"><Search size={15}/><input aria-label="Filtrar termos desta categoria" placeholder="Filtrar termos desta categoria" value={filter} onChange={(event) => setFilter(event.target.value)}/></label>
         <span className="nt-meta">{loading ? "Carregando…" : `${visible.length}${filter ? ` de ${data?.terms.length ?? 0}` : ""} termos${limit ? ` · limite ${limit.maximum}` : ""}`}</span>
-        <button type="button" className="nt-import" onClick={() => fileInput.current?.click()} disabled={busy === "import"} title="CSV, XLSX, TXT ou PDF, um termo por linha na primeira coluna"><Upload size={13}/> {busy === "import" ? "Importando…" : "Importar lista"}</button>
+        <button type="button" className="nt-import" onClick={() => fileInput.current?.click()} disabled={busy === "import"} title="CSV, XLSX, TXT ou PDF, um termo por linha na primeira coluna"><Upload size={13}/> {busy === "import" ? "Importando…" : "Importar lista"}</button><a className="nt-import" href="/modelo-importacao-termos.xlsx" download title="Planilha modelo: coluna A termo, coluna B tipo (Encontrar, Reforçar ou Excluir)">Baixar modelo</a>
         <input ref={fileInput} type="file" hidden accept=".csv,.xlsx,.xls,.txt,.pdf" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importFile(file); }}/>
       </div>
       {notice && <div className={notice.ok ? "okmsg" : "err"} role="status">{notice.text}</div>}

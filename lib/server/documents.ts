@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { splitTextByTokens } from "@/lib/server/text-chunking";
 import mammoth from "mammoth";
 import pdf from "pdf-parse";
-import { getOpenAIClient, getSupabaseAdmin } from "@/lib/server/supabase";
+import { getSupabaseAdmin } from "@/lib/server/supabase";
 import { normalizeTerm, scoreOpportunity } from "@/lib/server/scoring";
 
 const MAX_DOCUMENTS = 10;
@@ -77,19 +77,6 @@ export async function fetchPncpFile(url: URL) {
     return response;
   }
   throw new Error("O anexo excedeu o limite de redirecionamentos.");
-}
-
-async function embeddingBatches(chunks: Array<{ page: number | null; content: string }>) {
-  const client = getOpenAIClient();
-  const vectors: number[][] = [];
-  for (let offset = 0; offset < chunks.length; offset += 64) {
-    const batch = chunks.slice(offset, offset + 64);
-    const response = await client.embeddings.create({ model: "text-embedding-3-small", dimensions: 1536, input: batch.map((chunk) => chunk.content) });
-    const ordered = response.data.slice().sort((a, b) => a.index - b.index);
-    if (ordered.length !== batch.length || ordered.some((item) => item.embedding.length !== 1536)) throw new Error("O provedor não retornou embeddings com 1536 dimensões.");
-    vectors.push(...ordered.map((item) => item.embedding));
-  }
-  return vectors;
 }
 
 function itemName(item: Record<string, unknown>, index: number) {
@@ -169,8 +156,8 @@ export async function processOpportunityDocuments(licitacaoId: string) {
       const extracted = isPdf ? await extractPdf(buffer) : await extractDocx(buffer);
       pageTotal += extracted.pageCount;
       const chunks = extracted.pages.flatMap((page) => splitTextByTokens(page.text).map((content) => ({ page: page.page, section: sectionForText(content), content })));
-      if (!chunks.length) throw new Error("O PDF não contém texto extraível; documentos apenas digitalizados exigem OCR.");
-      const embeddings = await embeddingBatches(chunks);
+      // PDF digitalizado (só imagem) segue sem texto local: a API do Claude lê as páginas como imagem.
+      if (!chunks.length && !isPdf) throw new Error("O documento não contém texto extraível.");
       const storagePath = `pncp/${licitacaoId}/${sha}.${isPdfFile ? "pdf" : "docx"}`;
       const { error: storageError } = await db.storage.from("licitacoes").upload(storagePath, buffer, { contentType: mimeType, upsert: true, cacheControl: "3600" });
       if (storageError) throw new Error("Não foi possível salvar o documento no bucket privado do Supabase.");
@@ -180,11 +167,11 @@ export async function processOpportunityDocuments(licitacaoId: string) {
         const matched = (terms ?? []).filter((term) => normalizedContent.includes(normalizeTerm(term.termo))).map((term) => term.termo);
         matched.forEach((term) => newTerms.add(term));
         if (matched.length) newEvidence.push({ termo: matched[0], fonte: name, pagina: chunk.page ?? "sem paginação", secao: chunk.section ?? "seção não identificada", trecho: chunk.content.slice(0, 450) });
-        return { licitacao_id: licitacaoId, documento_id: documentRow.id, documento_nome: name, pagina: chunk.page, secao: chunk.section, chunk_index: chunkIndex, conteudo: chunk.content, destaque_relevante: matched.length > 0, embedding: `[${embeddings[chunkIndex].join(",")}]` };
+        return { licitacao_id: licitacaoId, documento_id: documentRow.id, documento_nome: name, pagina: chunk.page, secao: chunk.section, chunk_index: chunkIndex, conteudo: chunk.content, destaque_relevante: matched.length > 0 };
       });
       for (let offset = 0; offset < chunkRows.length; offset += 50) {
         const { error } = await db.from("edital_chunks").insert(chunkRows.slice(offset, offset + 50));
-        if (error) throw new Error(`Não foi possível persistir os chunks vetoriais: ${error.message}`);
+        if (error) throw new Error(`Não foi possível salvar o texto extraído: ${error.message}`);
       }
       const { error: doneError } = await db.from("edital_documentos").update({ status_processamento: "concluido", paginas: extracted.pageCount || null, storage_path: storagePath, mime_type: mimeType, sha256: sha, mensagem_erro: null }).eq("id", documentRow.id);
       if (doneError) throw new Error("Não foi possível concluir o registro do documento.");
@@ -204,11 +191,4 @@ export async function processOpportunityDocuments(licitacaoId: string) {
     if (score.all.length) await db.from("licitacao_segmentos").insert(score.all.map((entry) => ({ licitacao_id: licitacaoId, segmento_id: entry.segmentId, aderencia_percentual: entry.score })));
   }
   return { found: attachments.length, processed, skipped: skipped + Math.max(0, attachments.length - MAX_DOCUMENTS), pages: pageTotal };
-  }
-
-export async function embedQuery(text: string) {
-  const response = await getOpenAIClient().embeddings.create({ model: "text-embedding-3-small", dimensions: 1536, input: text });
-  const vector = response.data[0]?.embedding;
-  if (!vector || vector.length !== 1536) throw new Error("A pergunta não gerou embedding de 1536 dimensões.");
-  return `[${vector.join(",")}]`;
 }

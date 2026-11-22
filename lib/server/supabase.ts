@@ -1,5 +1,4 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import OpenAI from "openai";
 
 export type DatabaseClient = SupabaseClient<any, "public", any>;
 
@@ -17,14 +16,4 @@ export function getSupabaseAdmin(): DatabaseClient {
 
 export function hasSupabaseConfig() {
   return Boolean(process.env.SUPABASE_URL && (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY));
-}
-
-export function hasOpenAIConfig() {
-  return Boolean(process.env.OPENAI_API_KEY);
-}
-
-export function getOpenAIClient() {
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) throw new Error("Configure OPENAI_API_KEY no ambiente do projeto.");
-  return new OpenAI({ apiKey });
 }

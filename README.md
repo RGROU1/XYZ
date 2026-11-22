@@ -2,9 +2,9 @@
 
 Painel web que coleta licitações abertas no PNCP, pontua cada edital contra o vocabulário dos sete segmentos da SisnacMed e mostra o documento original com as palavras-chave marcadas.
 
-Stack: Next.js, Supabase/PostgreSQL, Vercel e API do Claude para a análise do edital (a troca do código atual em OpenAI para o Claude está pendente, ver Limitações).
+Stack: Next.js, Supabase/PostgreSQL, Vercel e API do Claude (modelo `claude-opus-5-5`) para o resumo e as perguntas sobre os anexos do edital, com citação de documento e página.
 
-O painel é público, sem login. As chaves ficam só no servidor.
+O painel é público, sem login. As chaves ficam só no servidor. (definir)
 
 ## Sumário
 
@@ -22,7 +22,7 @@ O painel é público, sem login. As chaves ficam só no servidor.
 
 | Tela | Função |
 |---|---|
-| Visão geral | Indicadores, gráfico por segmento e faixa de aderência, e a lista só das licitações com 80% ou mais |
+| Visão geral | Indicadores, gráfico por segmento e faixa de aderência, e a lista só das licitações com aderência as key words definidas com 80% ou mais |
 | Oportunidades | Lista geral dos editais coletados, da maior para a menor aderência, com filtros de texto, região, UF, segmento, status e prazo |
 | Triagem | Quadro com quatro colunas (Novas, Em análise, Aprovadas, Descartadas). Arraste o edital ou use "Mover para"; o descarte pede motivo |
 | Detalhe do edital | Dados do PNCP, triagem (nova, em análise, aprovada, descartada com motivo), arquivos publicados e o PDF original página por página, com marcações e busca de termos |
@@ -47,7 +47,8 @@ Modelo em [.env.example](.env.example).
 | `SUPABASE_URL` | Sim | Endereço do projeto Supabase (`https://<ref>.supabase.co`) |
 | `SUPABASE_SERVICE_ROLE_KEY` | Sim | Chave de serviço. Só no servidor, nunca no navegador |
 | `CRON_SECRET` | Sim, para a coleta automática | A Vercel envia `Authorization: Bearer <CRON_SECRET>` para `/api/scheduled/ingestion` |
-| `OPENAI_API_KEY` | Não | Só para "Ler anexos" e "Perguntar aos anexos com IA". A troca para a API do Claude está planejada |
+| `ANTHROPIC_API_KEY` | Não | Só para "Resumir edital" e "Perguntar com IA". Sem ela, o resto do painel funciona. Criar em console.anthropic.com |
+| `CLAUDE_MODEL` | Não | Troca o modelo usado na leitura dos anexos. Padrão: `claude-opus-5-5` |
 
 Na Vercel, cadastre as variáveis em **Settings → Environment Variables** para **Production** e **Preview**. Depois de alterar, faça um novo deploy (Deployments → Redeploy): a Vercel só aplica valores novos num deploy novo.
 
@@ -119,5 +120,6 @@ A coleta busca editais com proposta aberta e encerramento nos próximos 15 dias,
 ## Limitações conhecidas
 
 - A busca de termos procura no texto do PDF. PDFs escaneados (imagem, sem camada de texto) não têm texto para buscar. Nesses casos, use o download.
-- "Ler anexos" e "Perguntar aos anexos com IA" ainda usam OpenAI e exigem `OPENAI_API_KEY`. A migração para a API do Claude está pendente.
+- "Resumir edital" e "Perguntar com IA" enviam os anexos completos (até 10 arquivos e cerca de 22 MB por consulta) à API do Claude. Arquivos acima do limite ficam de fora e a resposta avisa quais foram.
+- A coluna `embedding` e a função `match_edital_chunks` do schema não são mais usadas; ficaram no banco para não exigir migração.
 - O painel é público: qualquer pessoa com o endereço consegue ver e mudar a triagem.

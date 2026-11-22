@@ -30,7 +30,7 @@ export default function ConnectorsPage() {
   const check = (code: string) => checks?.find((c) => c.code === code);
   const conn = data?.connector;
   const runs = data?.runs ?? [];
-  const sb = check("supabase"); const ai = check("openai"); const pn = check("pncp");
+  const sb = check("supabase"); const ai = check("claude"); const pn = check("pncp");
 
   return <section className="page">
     <div className="head"><div><div className="eyebrow">Integrações</div><h1>Conectores</h1><p className="sub">Estado real de cada serviço usado pelo Radar.</p></div>
@@ -40,7 +40,7 @@ export default function ConnectorsPage() {
     <div className="conn">
       <div className="card"><span className={`pill ${pill(conn?.status ?? pn?.status)}`}><i/>{conn?.status === "conectado" ? "Conectado" : conn?.status ?? pn?.status ?? "Verificando"}</span><h2>PNCP</h2><p>API pública de contratações com propostas abertas. {conn ? `${Number(conn.total_coletado).toLocaleString("pt-BR")} editais coletados${conn.ultima_sincronizacao ? `, última coleta em ${fmtTs(conn.ultima_sincronizacao)}` : ""}.` : pn?.detail ?? ""}</p></div>
       <div className="card"><span className={`pill ${pill(sb?.status)}`}><i/>{sb?.status === "conectado" ? "Ativo" : sb?.status ?? "Verificando"}</span><h2>Supabase</h2><p>{sb?.detail ?? "Banco de dados e armazenamento dos editais."}</p></div>
-      <div className="card"><span className={`pill ${ai?.status === "conectado" ? "ok" : "warn"}`}><i/>{ai?.status === "conectado" ? "Ativo" : "A migrar"}</span><h2>Leitura de anexos (API do Claude)</h2><p>Lê o edital, gera o resumo e responde às perguntas com citação. O código atual ainda chama a OpenAI; a troca para a API do Claude faz parte da próxima entrega. {ai?.status === "conectado" ? "Chave OpenAI ativa." : "Sem chave OpenAI configurada."}</p></div>
+      <div className="card"><span className={`pill ${pill(ai?.status)}`}><i/>{ai?.status === "conectado" ? "Ativo" : ai?.status === "erro" ? "Erro na chave" : ai ? "Falta a chave" : "Verificando"}</span><h2>Leitura de anexos (API do Claude)</h2><p>Lê os anexos do edital (PDF e DOCX, inclusive digitalizados), gera o resumo e responde às perguntas citando o documento e a página. {ai?.detail ?? ""}</p></div>
       <div className="card"><span className="pill ok"><i/>Agendado</span><h2>Vercel</h2><p>Hospeda o Radar e roda a coleta automática às 7h e às 13h (Brasília). Precisa da variável CRON_SECRET no projeto da Vercel.</p></div>
     </div>
     <div className="card"><div className="card-h"><div><h2>Histórico de coletas</h2><small>Últimas {runs.length} execuções registradas no banco</small></div></div>
