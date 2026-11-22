@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/server/supabase";
 import { REGIONS, SEGMENTS, TRIAGE_STATUSES } from "@/lib/shared/constants";
+import { rescoreIfVocabularyChanged } from "@/lib/server/rescore";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 120;
 
 export async function GET(request: NextRequest) {
   try {
@@ -31,6 +33,8 @@ export async function GET(request: NextRequest) {
     const from = fromDate ? parseDate(fromDate) : null;
     const to = toDate ? parseDate(toDate, true) : null;
     if ((fromDate && !from) || (toDate && !to) || (from && to && from > to)) return NextResponse.json({ error: "Intervalo de datas inválido." }, { status: 400 });
+    // Termo novo ou alterado no Supabase: recalcula a base antes de listar, para a ordem e as notas já virem certas.
+    await rescoreIfVocabularyChanged().catch(() => null);
     const { data, error } = await getSupabaseAdmin().rpc("filtrar_oportunidades", {
       p_segmentos: segments.length ? segments : null,
       p_ufs: ufs.length ? ufs : null,

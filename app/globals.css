@@ -865,3 +865,5 @@ button.uc-x:hover{outline:2px solid var(--ag);outline-offset:1px}
 .ag-f{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 18px;border-top:1px solid var(--line);margin-bottom:8px}
 .ag-f .sum{flex:1;font-size:13px;color:var(--muted);min-width:0}.ag-f .sum b{color:var(--fg)}
 @media (max-width:760px){.ag-f{flex-direction:column;align-items:stretch}.ag-f .btn{justify-content:center}}
+.kw-more{display:grid;gap:6px;margin-top:6px}.kw-more small{color:var(--muted);font-size:12px;font-weight:600}
+.kw-more div{display:flex;flex-wrap:wrap;gap:6px}.kw-more button.pchip{cursor:pointer}.kw-more button.pchip:hover{border-color:var(--red)}

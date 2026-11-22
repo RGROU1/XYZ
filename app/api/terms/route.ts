@@ -17,7 +17,10 @@ export async function GET(request: NextRequest) {
     const { data, error } = await query;
     if (error) return NextResponse.json({ error: "Não foi possível carregar os termos." }, { status: 503 });
     const terms = data ?? [];
-    return NextResponse.json({ terms, limits: Object.fromEntries(GROUPS.map((key) => [key, { used: terms.filter((item) => item.grupo_vocabulario_id === key).length, maximum: 150 }])) });
+    // O contador de cada categoria vem da tabela inteira, não só da categoria aberta.
+    const { data: all } = await db.from("mapa_termos").select("grupo_vocabulario_id");
+    const used = (key: string) => (all ?? terms).filter((item) => item.grupo_vocabulario_id === key).length;
+    return NextResponse.json({ terms, limits: Object.fromEntries(GROUPS.map((key) => [key, { used: used(key), maximum: 150 }])) }, { headers: { "cache-control": "no-store" } });
   } catch {
     return NextResponse.json({ error: "Supabase indisponível ou não configurado." }, { status: 503 });
   }

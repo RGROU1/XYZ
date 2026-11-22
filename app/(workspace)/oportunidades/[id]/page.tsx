@@ -9,12 +9,13 @@ import { Err, REASONS, ST, ST_KEYS, brl, catOf, cv, days, fmtTs, setTriage, useR
 type Source = Record<string, any>;
 type Opportunity = { id: string; numero_edital: string; orgao: string; uf: string; municipio: string; objeto: string; valor_estimado: number | null; data_encerramento: string; segmento_principal_id: string | null; aderencia_percentual: number; termos_encontrados: string[] | null; evidencias_json: unknown; status_triagem: string; motivo_descarte?: string | null; triagem_atualizada_em?: string | null; fonte_json: Source | null };
 type Doc = { id: string; documento_nome: string; paginas: number | null };
-type Payload = { opportunity: Opportunity; documents: Doc[] };
+type Payload = { opportunity: Opportunity; documents: Doc[]; vocabulary?: Array<{ termo: string; grupo: string }> };
 type Citation = { document?: string; page?: number | null; excerpt?: string; chunkId?: string };
 type PncpFile = { seq: number; name: string; type: string | null; publishedAt: string | null };
 
 const DEST: Record<string, string> = { nova: "Fica na coluna Novas da Triagem", em_analise: "Vai para a coluna Em análise", aprovada: "Vai para a coluna Aprovadas", descartada: "Vai para a coluna Descartadas" };
 const pncpDate = (value?: string | null) => { if (!value) return "Não informado"; const m = String(value).match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/); return m ? `${m[3]}/${m[2]}/${m[1]}${m[4] ? ` às ${m[4]}:${m[5]}` : ""}` : "Não informado"; };
+const norm = (v: string) => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 function jsonArray(value: unknown): Array<Record<string, unknown>> { const parse = (v: unknown) => Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null) : []; if (typeof value === "string") { try { return parse(JSON.parse(value)); } catch { return []; } } return parse(value); }
 const DOC = <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/></svg>;
 
@@ -36,7 +37,14 @@ export default function EditalPage() {
   const viewer = useRef<PdfViewerHandle>(null);
   const mirror = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(async () => { setLoading(true); setError(""); try { const r = await fetch(`/api/opportunities/${encodeURIComponent(id)}`, { cache: "no-store" }); const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`); setPayload(b as Payload); } catch (e) { setPayload(null); setError(e instanceof Error ? e.message : "Erro ao consultar o edital."); } finally { setLoading(false); } }, [id]);
+  const load = useCallback(async (silent = false) => { if (!silent) { setLoading(true); setError(""); } try { const r = await fetch(`/api/opportunities/${encodeURIComponent(id)}`, { cache: "no-store" }); const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`); setPayload(b as Payload); } catch (e) { if (silent) return; setPayload(null); setError(e instanceof Error ? e.message : "Erro ao consultar o edital."); } finally { if (!silent) setLoading(false); } }, [id]);
+  // Volta para a aba ou passa 60 s: relê o edital e o vocabulário, para um termo novo do Mapa de termos já aparecer marcado.
+  useEffect(() => {
+    const again = () => { if (document.visibilityState === "visible") void load(true); };
+    const timer = window.setInterval(again, 60000);
+    document.addEventListener("visibilitychange", again); window.addEventListener("focus", again);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", again); window.removeEventListener("focus", again); };
+  }, [load]);
   useEffect(() => { void load(); }, [load, rev]);
   useEffect(() => {
     let alive = true; setFiles(null); setFilesError("");
@@ -51,6 +59,14 @@ export default function EditalPage() {
   const evidence = useMemo(() => o ? jsonArray(o.evidencias_json) : [], [o]);
   const evidenceTexts = useMemo(() => evidence.map((e) => String(e.trecho || "")).filter((t) => t.length > 12), [evidence]);
   const terms = useMemo(() => o?.termos_encontrados ?? [], [o]);
+  // Marcações no documento: termos achados no objeto + todo o vocabulário ativo do Mapa de termos.
+  const vocabTerms = useMemo(() => {
+    const seen = new Set(terms.map(norm)); const out: string[] = [];
+    (payload?.vocabulary ?? []).forEach((v) => { const k = norm(v.termo); if (k.length >= 3 && !seen.has(k)) { seen.add(k); out.push(v.termo); } });
+    return out;
+  }, [payload, terms]);
+  const markTerms = useMemo(() => [...terms, ...vocabTerms], [terms, vocabTerms]);
+  const extra = useMemo(() => counter ? vocabTerms.map((k) => ({ k, n: counter(k) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n) : null, [counter, vocabTerms]);
   const acc = useMemo(() => counter ? terms.map((k) => { const n = counter(k); return { k, n }; }) : null, [counter, terms]);
   const file = files?.find((f) => f.seq === active) ?? null;
 
@@ -116,6 +132,7 @@ export default function EditalPage() {
           {terms.length > 0 && <div className="acc">{acc ? <Ring v={ringV}/> : <Ring v={0}/>}<div className="kw">{terms.map((k) => { const n = acc?.find((x) => x.k === k)?.n ?? null; const pct = n == null ? 0 : n > 0 ? 100 : 0;
             return <div key={k} className={`kwr ${pct ? "" : "zero"}`}><span className="nm" title={k}>{k}</span><span className="pc">{n == null ? "…" : `${pct}%`}</span><div className="tr"><span style={{ width: `${pct}%` }}/></div><span className="oc">{n == null ? "aguardando o documento" : n ? `${n}× no documento aberto` : "não aparece no documento aberto"}</span></div>; })}</div></div>}
           {terms.length > 0 && <p className="accnote">{acc ? `${found} de ${acc.length} palavras-chave aparecem no documento aberto.` : "A conferência começa quando o documento terminar de carregar."} A aderência de {o.aderencia_percentual}% vem do texto do objeto no PNCP.</p>}
+          {extra && extra.length > 0 && <div className="kw-more"><small>Outros termos do Mapa de termos neste documento</small><div>{extra.slice(0, 16).map((x) => <button key={x.k} type="button" className="pchip" onClick={() => { const r = viewer.current?.search(x.k) ?? null; setSearched(x.k); setHits(r); if (r?.length) viewer.current?.jumpTo({ page: r[0].page, text: r[0].text }); }}>{x.k} · {x.n}×</button>)}{extra.length > 16 && <span className="pchip">+{extra.length - 16}</span>}</div></div>}
         </div>
       </div>
       <aside className="card ask" aria-label="Busca de termos no edital">
@@ -134,7 +151,7 @@ export default function EditalPage() {
     </div>
 
     <div className="mirror" ref={mirror}>
-      {file ? <PdfViewer ref={viewer} key={file.seq} src={`/api/opportunities/${encodeURIComponent(id)}/files/${file.seq}`} downloadHref={`/api/opportunities/${encodeURIComponent(id)}/files/${file.seq}?download=1`} title={`${file.name} · ${o.orgao}`} terms={terms} evidence={evidenceTexts} onReady={(count) => setCounter(() => count)}/>
+      {file ? <PdfViewer ref={viewer} key={file.seq} src={`/api/opportunities/${encodeURIComponent(id)}/files/${file.seq}`} downloadHref={`/api/opportunities/${encodeURIComponent(id)}/files/${file.seq}?download=1`} title={`${file.name} · ${o.orgao}`} terms={markTerms} evidence={evidenceTexts} onReady={(count) => setCounter(() => count)}/>
         : files && <div className="card empty"><b>Documento indisponível</b><br/>{filesError || "O PNCP não publicou arquivos para esta compra."}</div>}
     </div>
   </section>;
