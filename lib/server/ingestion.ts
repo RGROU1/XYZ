@@ -34,10 +34,11 @@ const NEURO_CAP = Math.max(50, Number(process.env.RADAR_NEURO_POR_LOTE ?? 600) |
 /** CNPJ, ano e sequencial da compra no PNCP (para o link e para baixar os itens). */
 function pncpIds(item: PncpRow) {
   const key = String(item.numeroControlePNCP ?? "").trim();
-  const cnpj = String(item.orgaoEntidade?.cnpj ?? key.split("-")[0] ?? "");
+  const official = key.match(/^(\d{14})-\d+-(\d+)\/(\d{4})$/);
+  if (official) return { cnpj: official[1], year: Number(official[3]), sequence: Number(official[2]) };
+  const cnpj = String(item.orgaoEntidade?.cnpj ?? key.split("-")[0] ?? "").replace(/\D/g, "");
   const year = Number(item.anoCompra || key.match(/\/(\d{4})$/)?.[1] || new Date().getFullYear());
-  const official = key.match(/^\d{14}-\d+-(\d+)\/\d{4}$/);
-  const sequence = Number(official?.[1] || item.sequencialCompra || 0);
+  const sequence = Number(item.sequencialCompra || 0);
   return { cnpj, year, sequence };
 }
 
@@ -88,9 +89,7 @@ function toRow(item: PncpRow, scores: ReturnType<typeof scoreBySegment>, connect
   const org = item.orgaoEntidade ?? {};
   const unit = item.unidadeOrgao ?? {};
   const key = String(item.numeroControlePNCP ?? "").trim();
-  const cnpj = String(org.cnpj ?? key.split("-")[0] ?? "");
-  const year = Number(item.anoCompra || key.match(/\/(\d{4})$/)?.[1] || new Date().getFullYear());
-  const sequence = Number(item.sequencialCompra || key.match(/-(\d+)\/\d{4}$/)?.[1] || 0);
+  const { cnpj, year, sequence } = pncpIds(item);
   const uf = String(unit.ufSigla || "BR").toUpperCase().slice(0, 2);
   const municipality = String(unit.municipioNome || "");
   const controlKey = key || `${cnpj}-${year}-${sequence}`;
