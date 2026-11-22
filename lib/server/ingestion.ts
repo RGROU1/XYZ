@@ -1,5 +1,6 @@
 import { getSupabaseAdmin } from "@/lib/server/supabase";
 import { hasAnalysisColumn } from "@/lib/server/rescore";
+import { mergeTriage, passesHealthGate, triageEnabled, triageRecordOf, triageStateOf, TRIAGE_PENDING, type TriageState } from "@/lib/server/cascade/context-triage";
 import { analysisFor, scoreBySegment, worthKeeping, type IdfMap, parsePncpDate, pncpDate, regionForUf, safeNumber } from "@/lib/server/scoring";
 
 const PNCP_OPEN_API = "https://pncp.gov.br/api/consulta/v1/contratacoes/proposta";
@@ -19,6 +20,8 @@ const PAGE_PAUSE_MS = 1200;
 /** Uma varredura que não termina em 7 dias recomeça, para não trabalhar com uma lista velha. */
 const SWEEP_MAX_DAYS = 7;
 const FETCH_BUDGET_MS = 230000;
+/** Com a triagem por contexto ligada, a leitura do PNCP para mais cedo e deixa tempo para a IA na mesma execução. */
+const FETCH_BUDGET_WITH_TRIAGE_MS = 170000;
 
 type PncpRow = Record<string, any>;
 type TermRow = { termo: string; peso: number; grupo_vocabulario_id: string; ativo: boolean };
@@ -63,7 +66,7 @@ async function fetchPncpPage(page: number, dateFinal: string, modality: number) 
   throw lastError instanceof Error ? lastError : new Error("Falha ao consultar o PNCP.");
 }
 
-function toRow(item: PncpRow, scores: ReturnType<typeof scoreBySegment>, connectorId: string, withAnalysis: boolean, hasIdf: boolean) {
+function toRow(item: PncpRow, scores: ReturnType<typeof scoreBySegment>, connectorId: string, withAnalysis: boolean, hasIdf: boolean, triage: TriageState | null = null) {
   const org = item.orgaoEntidade ?? {};
   const unit = item.unidadeOrgao ?? {};
   const key = String(item.numeroControlePNCP ?? "").trim();
@@ -81,6 +84,8 @@ function toRow(item: PncpRow, scores: ReturnType<typeof scoreBySegment>, connect
   const keep = Boolean(primary && (primary.score > 0 || primary.review));
   const bestTerms = keep ? primary.terms : [];
   const excerpt = evidenceText.slice(0, 450);
+  const triageEvidence = keep && primary.reasons.includes("triagem_ia_contexto") && triage?.status === "feita"
+    ? [{ termo: "Leitura por contexto (IA)", fonte: "objeto da contratação no PNCP", trecho: triage.motivo }] : [];
   return {
     chave_unica: controlKey,
     conector_id: connectorId,
@@ -98,10 +103,10 @@ function toRow(item: PncpRow, scores: ReturnType<typeof scoreBySegment>, connect
     aderencia_percentual: primary?.score ?? 0,
     sinal_em_anexo: false,
     termos_encontrados: bestTerms,
-    evidencias_json: bestTerms.map((term) => ({ termo: term, fonte: "objeto da contratação no PNCP", trecho: excerpt })),
+    evidencias_json: [...bestTerms.map((term) => ({ termo: term, fonte: "objeto da contratação no PNCP", trecho: excerpt })), ...triageEvidence],
     modalidade: item.modalidadeNome ? String(item.modalidadeNome) : null,
     fonte_json: item,
-    ...(withAnalysis ? { analise_json: analysisFor(scores, hasIdf) } : {}),
+    ...(withAnalysis ? { analise_json: analysisFor(scores, hasIdf, triage) } : {}),
   };
 }
 
@@ -126,6 +131,8 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
   const idf: IdfMap = storedIdfMap && typeof storedIdfMap === "object" ? storedIdfMap as IdfMap : {};
   const hasIdf = Object.keys(idf).length > 0;
   const withAnalysis = await hasAnalysisColumn();
+  // A triagem por contexto precisa da coluna analise_json (fila de pendentes e veredito) e da chave do Claude.
+  const triageOn = withAnalysis && triageEnabled();
 
   const { data: run, error: runError } = await db.from("sync_runs").insert({ conector_id: connector.id, origem: origin, status: "executando", iniciada_em: started }).select("id").single();
   if (runError) throw new Error("Não foi possível iniciar o registro da sincronização. Verifique se supabase/schema.sql foi aplicado.");
@@ -148,7 +155,7 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
     const dateFinal: string = resume ? config.sweep_date_final : pncpDate(horizon);
     const sweepStart: string = resume && sweepStarted ? sweepStarted : started;
     const cursors: Record<string, { next: number; total: number; done: boolean }> = resume ? { ...config.cursors } : {};
-    const fetchDeadline = Date.now() + FETCH_BUDGET_MS;
+    const fetchDeadline = Date.now() + (triageOn ? FETCH_BUDGET_WITH_TRIAGE_MS : FETCH_BUDGET_MS);
     const collected: PncpRow[] = [];
     let pagesRead = 0;
     let rateLimited = false;
@@ -196,26 +203,39 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
     for (const item of collected) {
       if (item.numeroControlePNCP) uniqueItems.set(String(item.numeroControlePNCP), item);
     }
-    const normalizedItems = Array.from(uniqueItems.values()).map((item) => {
+    // Guarda o que as regras pontuam e, com a triagem ligada, também o que passa no filtro de saúde
+    // sem termo literal: esses ficam com nota zero e "triagem pendente" até a IA ler o objeto.
+    const candidates = Array.from(uniqueItems.values()).map((item) => {
       const text = [item.objetoCompra, item.informacaoComplementar].filter(Boolean).join(" ");
       const scores = scoreBySegment(text, termRows ?? [], segmentRows, idf);
-      return { item, scores, row: toRow(item, scores, connector.id, withAnalysis, hasIdf) };
-    }).filter(({ row, scores }) => worthKeeping(scores) && row.data_encerramento && Date.parse(row.data_encerramento) > now && row.chave_unica.length > 5);
+      const byRules = worthKeeping(scores);
+      return { item, scores, byRules, probe: toRow(item, scores, connector.id, false, hasIdf), text };
+    }).filter(({ probe, byRules, text }) => (byRules || (triageOn && passesHealthGate(text))) && probe.data_encerramento && Date.parse(probe.data_encerramento) > now && probe.chave_unica.length > 5);
 
-    const keys = normalizedItems.map(({ row }) => row.chave_unica);
+    const keys = candidates.map(({ probe }) => probe.chave_unica);
     const priorStatuses = new Map<string, string>();
     const priorIds = new Map<string, string>();
+    const priorTriage = new Map<string, TriageState>();
     if (keys.length) {
       for (let offset = 0; offset < keys.length; offset += 300) {
         const batch = keys.slice(offset, offset + 300);
-        const { data: existing, error: existingError } = await db.from("licitacoes").select("id,chave_unica,status_triagem").in("chave_unica", batch);
+        const { data: existing, error: existingError } = await db.from("licitacoes").select(withAnalysis ? "id,chave_unica,status_triagem,analise_json" : "id,chave_unica,status_triagem").in("chave_unica", batch);
         if (existingError) throw new Error("Não foi possível conferir licitações existentes. A execução pode ser repetida.");
-        for (const row of existing ?? []) {
+        for (const row of (existing ?? []) as unknown as Array<{ id: string; chave_unica: string; status_triagem: string; analise_json?: unknown }>) {
           priorStatuses.set(row.chave_unica, row.status_triagem);
           priorIds.set(row.chave_unica, row.id);
+          const state = triageStateOf(row.analise_json);
+          if (state) priorTriage.set(row.chave_unica, state);
         }
       }
     }
+    // O veredito da IA já dado para um edital é reaproveitado; sem veredito, entra na fila.
+    const normalizedItems = candidates.map(({ item, scores, byRules, probe }) => {
+      const prior = priorTriage.get(probe.chave_unica) ?? null;
+      const state: TriageState | null = prior ?? (!byRules && triageOn ? TRIAGE_PENDING : null);
+      const merged = mergeTriage(scores, triageRecordOf({ triagem_ia: state }));
+      return { item, scores: merged, row: toRow(item, merged, connector.id, withAnalysis, hasIdf, state) };
+    });
     newCount = keys.filter((key) => !priorStatuses.has(key)).length;
     const rows = normalizedItems.map(({ row }) => ({ ...row, status_triagem: priorStatuses.get(row.chave_unica) || "nova" }));
     let saved: Array<{ id: string; chave_unica: string }> = [];
@@ -241,9 +261,11 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
       if (error) throw new Error(`Erro ao gravar a classificação por segmento: ${error.message}`);
     }
 
+    const byRulesCount = candidates.filter((candidate) => candidate.byRules).length;
+    const forTriage = normalizedItems.length - byRulesCount;
     const finished = new Date().toISOString();
-    await db.from("conectores_fonte").update({ status: "conectado", ativo: true, ultima_sincronizacao: finished, total_coletado: Number(connector.total_coletado || 0) + newCount, ultima_mensagem: null, config_json: { ...config, scan_day: scanDay, horizon_days: SEARCH_HORIZON_DAYS, modalities: MODALITIES, cursors, scan_complete: scanComplete, sweep_started: sweepStart, sweep_date_final: dateFinal, ultima_rodada: { recebidos: received, unicos: uniqueItems.size, com_aderencia: normalizedItems.length, novos: newCount, paginas: pagesRead } } }).eq("id", connector.id);
-    await db.from("sync_runs").update({ status: "concluida", itens_recebidos: received, itens_novos: newCount, concluida_em: finished, mensagem: `${received} retornados em ${pagesRead} páginas; ${normalizedItems.length} com termo do Mapa de termos e prazo aberto, gravados; ${newCount} novos. ${progress(cursors)}. ${rateLimited ? "PNCP limitou as consultas; a varredura continua na próxima rodada" : scanComplete ? "Varredura completa concluída; a próxima rodada começa outra" : "A varredura continua na próxima rodada"}. Encerramento até ${dateFinal}.` }).eq("id", run.id);
+    await db.from("conectores_fonte").update({ status: "conectado", ativo: true, ultima_sincronizacao: finished, total_coletado: Number(connector.total_coletado || 0) + newCount, ultima_mensagem: null, config_json: { ...config, scan_day: scanDay, horizon_days: SEARCH_HORIZON_DAYS, modalities: MODALITIES, cursors, scan_complete: scanComplete, sweep_started: sweepStart, sweep_date_final: dateFinal, ultima_rodada: { recebidos: received, unicos: uniqueItems.size, com_aderencia: byRulesCount, para_triagem_ia: forTriage, novos: newCount, paginas: pagesRead } } }).eq("id", connector.id);
+    await db.from("sync_runs").update({ status: "concluida", itens_recebidos: received, itens_novos: newCount, concluida_em: finished, mensagem: `${received} retornados em ${pagesRead} páginas; ${byRulesCount} com termo do Mapa de termos e prazo aberto${forTriage ? ", " + forTriage + " da área da saúde sem termo literal, para a leitura por contexto da IA" : ""}, gravados; ${newCount} novos. ${progress(cursors)}. ${rateLimited ? "PNCP limitou as consultas; a varredura continua na próxima rodada" : scanComplete ? "Varredura completa concluída; a próxima rodada começa outra" : "A varredura continua na próxima rodada"}. Encerramento até ${dateFinal}.` }).eq("id", run.id);
     return { runId: run.id, received, newCount, saved: rows.length, pagesRead, finishedAt: finished, scanComplete };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Falha inesperada na sincronização PNCP.";

@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { getSupabaseAdmin } from "@/lib/server/supabase";
+import { mergeTriage, passesHealthGate, triageEnabled, triageRecordOf, triageStateOf, TRIAGE_PENDING } from "@/lib/server/cascade/context-triage";
 import { analysisFor, computeIdf, scoreBySegment, type IdfMap } from "@/lib/server/scoring";
 
-type Stored = { id: string; objeto: string | null; aderencia_percentual: number | null; segmento_principal_id: string | null; termos_encontrados: string[] | null };
+type Stored = { id: string; objeto: string | null; aderencia_percentual: number | null; segmento_principal_id: string | null; termos_encontrados: string[] | null; analise_json?: unknown };
 
 /**
  * Recalcula a aderência de todos os editais da base com o vocabulário ativo do Mapa de termos.
@@ -66,22 +67,27 @@ export async function rescoreAll(preloaded?: { all: TermRow[]; segments: Segment
   const vocab = preloaded ?? await loadVocabulary();
   const terms = vocab.all.filter((term) => term.ativo);
   const segments = vocab.segments;
+  const withAnalysis = await hasAnalysisColumn();
+  const columns = `id,objeto,aderencia_percentual,segmento_principal_id,termos_encontrados${withAnalysis ? ",analise_json" : ""}`;
   const rows: Stored[] = [];
   for (let offset = 0; offset < 50000; offset += 1000) {
-    const { data, error } = await db.from("licitacoes").select("id,objeto,aderencia_percentual,segmento_principal_id,termos_encontrados").order("id").range(offset, offset + 999);
+    const { data, error } = await db.from("licitacoes").select(columns).order("id").range(offset, offset + 999);
     if (error) throw new Error("Não foi possível ler os editais.");
-    rows.push(...((data ?? []) as Stored[]));
+    rows.push(...((data ?? []) as unknown as Stored[]));
     if (!data || data.length < 1000) break;
   }
 
   const idf = computeIdf(rows.map((row) => row.objeto ?? ""), terms);
-  const withAnalysis = await hasAnalysisColumn();
   const changed: Array<{ id: string; update: Record<string, unknown>; segments: Array<{ segmento_id: string; aderencia_percentual: number }> }> = [];
   let withScore = 0;
   let toReview = 0;
   for (const row of rows) {
     const text = row.objeto ?? "";
-    const scores = scoreBySegment(text, terms, segments, idf);
+    // O veredito da leitura por contexto (IA) continua valendo quando o vocabulário muda.
+    const stored = triageStateOf(row.analise_json);
+    const scores = mergeTriage(scoreBySegment(text, terms, segments, idf), triageRecordOf(row.analise_json));
+    // Editais já gravados da área da saúde que as regras não pontuam entram na fila da leitura por contexto.
+    const triage = stored ?? (withAnalysis && triageEnabled() && !(scores[0]?.score > 0 || scores[0]?.review) && passesHealthGate(text) ? TRIAGE_PENDING : null);
     const primary = scores[0];
     const score = primary?.score ?? 0;
     if (score > 0) withScore += 1;
@@ -89,12 +95,14 @@ export async function rescoreAll(preloaded?: { all: TermRow[]; segments: Segment
     const keep = score > 0 || Boolean(primary?.review);
     const found = keep ? primary.terms : [];
     const segment = keep ? primary.segmentId : null;
-    const analysis = analysisFor(scores, Object.keys(idf).length > 0);
+    const analysis = analysisFor(scores, Object.keys(idf).length > 0, triage);
     const same = !withAnalysis && Number(row.aderencia_percentual ?? 0) === score && (row.segmento_principal_id ?? null) === segment
       && JSON.stringify(row.termos_encontrados ?? []) === JSON.stringify(found);
     if (same) continue;
     const excerpt = text.slice(0, 450);
-    const update: Record<string, unknown> = { aderencia_percentual: score, segmento_principal_id: segment, termos_encontrados: found, evidencias_json: found.map((termo) => ({ termo, fonte: "objeto da contratação no PNCP", trecho: excerpt })) };
+    const triageEvidence = keep && primary.reasons.includes("triagem_ia_contexto") && triage?.status === "feita"
+      ? [{ termo: "Leitura por contexto (IA)", fonte: "objeto da contratação no PNCP", trecho: triage.motivo }] : [];
+    const update: Record<string, unknown> = { aderencia_percentual: score, segmento_principal_id: segment, termos_encontrados: found, evidencias_json: [...found.map((termo) => ({ termo, fonte: "objeto da contratação no PNCP", trecho: excerpt })), ...triageEvidence] };
     if (withAnalysis) update.analise_json = analysis;
     changed.push({
       id: row.id,

@@ -100,7 +100,8 @@ export type RuleCode =
   | "so_generico"
   | "so_contexto"
   | "contexto_reforca_ancora"
-  | "termo_comum_pesa_menos";
+  | "termo_comum_pesa_menos"
+  | "triagem_ia_contexto";
 
 export const RULE_LABELS: Record<RuleCode, string> = {
   exclusao_absoluta: "Descartado: termo de exclusão absoluta",
@@ -110,6 +111,7 @@ export const RULE_LABELS: Record<RuleCode, string> = {
   so_contexto: "Não pontua: só termo de contexto, sem produto SisnacMed",
   contexto_reforca_ancora: "Termos de contexto reforçaram o produto encontrado",
   termo_comum_pesa_menos: "Termo comum na base pesou menos",
+  triagem_ia_contexto: "Sem termo literal do Mapa; a leitura por contexto da IA indicou produto do ramo. Revisar",
 };
 
 export type Band = "alta" | "revisar" | "descartado";
@@ -197,9 +199,10 @@ export function scoreBySegment(text: string, terms: Term[], segments: Segment[],
 export type SegmentScore = ReturnType<typeof scoreBySegment>[number];
 
 /** Resumo gravado com o edital (coluna analise_json) para explicar a nota na tela. */
-export function analysisFor(scores: SegmentScore[], hasIdf: boolean) {
+export function analysisFor(scores: SegmentScore[], hasIdf: boolean, triagem: unknown = null) {
   const primary = scores[0];
   return {
+    triagem_ia: triagem,
     versao_motor: "regras-v3",
     faixa: primary ? primary.band : "descartado",
     revisar: primary?.review ?? false,
