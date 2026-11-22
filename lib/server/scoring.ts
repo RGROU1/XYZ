@@ -47,6 +47,12 @@ function matcher(needle: string) {
   return pattern;
 }
 
+/** Padrão de busca do termo (sem os espaços das bordas), com a mesma tolerância do motor. Vazio se o termo não tiver letras ou números. */
+export function termPatternSource(term: string) {
+  const needle = searchText(term);
+  return needle ? needle.split(" ").map(wordPattern).join(" ") : "";
+}
+
 /** Diz se a expressão aparece no texto, com a mesma tolerância do motor (acento, caixa, hífen, singular e plural). */
 export function containsTerm(text: string, term: string) {
   const needle = searchText(term);
