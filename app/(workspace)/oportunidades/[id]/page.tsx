@@ -95,6 +95,7 @@ export default function EditalPage() {
       mirror.current?.scrollIntoView({ block: "start" });
     } catch (e) { setNotice({ ok: false, text: e instanceof Error ? e.message : "Não foi possível enviar o arquivo." }); } finally { setBusy(""); }
   }
+  const orgaoPage = useMemo(() => { const raw = String(o?.fonte_json?.linkSistemaOrigem || "").trim(); if (!raw) return null; const url = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`; try { return new URL(url).toString(); } catch { return null; } }, [o]);
   const pncpPage = useMemo(() => { const m = String(o?.fonte_json?.numeroControlePNCP || "").match(/^(\d{14})-\d-(\d+)\/(\d{4})$/); return m ? `https://pncp.gov.br/app/editais/${m[1]}/${m[3]}/${Number(m[2])}` : null; }, [o]);
 
   async function status(s: string, motivo = "") {
@@ -148,8 +149,8 @@ export default function EditalPage() {
       <div className="dlbl">Arquivos publicados no PNCP</div>
       {views.length > 0 && <div className="files">{views.map((v) => <div className="file" key={v.key} style={v.key === file?.key ? { borderColor: "var(--cc,var(--brand))" } : undefined}>{DOC}<div><b>{v.name}</b><small>{v.meta}</small></div><button className="btn small" type="button" onClick={() => { setActive(v.key); setCounter(null); mirror.current?.scrollIntoView({ block: "start" }); }}>Ver documento</button><a className="btn small" href={v.download}>Baixar</a></div>)}</div>}
       {files === null ? <p className="sub">Consultando o PNCP…</p> : !files.length && <p className="sub">{filesError || "O PNCP não lista arquivos para esta compra."}</p>}
-      {!fromPncp.length && <div className="upl"><p className="sub" style={{ margin: "6px 0" }}>{stored.length ? "Pode enviar outro arquivo deste edital, se quiser." : "Sem o arquivo do PNCP, envie o PDF do edital: baixe no portal do PNCP e escolha o arquivo aqui. O Radar guarda, marca os termos e responde perguntas sobre ele."}</p>
-        <div className="head-actions">{pncpPage && <a className="btn small" href={pncpPage} target="_blank" rel="noreferrer">1. Abrir no portal do PNCP</a>}<label className="btn small primary" style={{ cursor: busy ? "wait" : "pointer" }}>{busy === "up" ? "Enviando e lendo…" : pncpPage ? "2. Enviar o PDF do edital" : "Enviar o PDF do edital"}<input type="file" accept=".pdf,.docx,application/pdf" hidden disabled={Boolean(busy)} onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }}/></label></div></div>}
+      {!fromPncp.length && <div className="upl"><p className="sub" style={{ margin: "6px 0" }}>{stored.length ? "Pode enviar outro arquivo deste edital, se quiser." : "Sem o arquivo do PNCP, envie o PDF do edital: baixe no portal do PNCP ou no sistema do órgão e escolha o arquivo aqui. O Radar guarda, marca os termos e responde perguntas sobre ele."}</p>
+        <div className="head-actions">{pncpPage && <a className="btn small" href={pncpPage} target="_blank" rel="noreferrer">1. Abrir no portal do PNCP</a>}{orgaoPage && <a className="btn small" href={orgaoPage} target="_blank" rel="noreferrer">{pncpPage ? "ou abrir no sistema do órgão" : "1. Abrir no sistema do órgão"}</a>}<label className="btn small primary" style={{ cursor: busy ? "wait" : "pointer" }}>{busy === "up" ? "Enviando e lendo…" : pncpPage ? "2. Enviar o PDF do edital" : "Enviar o PDF do edital"}<input type="file" accept=".pdf,.docx,application/pdf" hidden disabled={Boolean(busy)} onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }}/></label></div></div>}
     </div>
     {notice && <div className={notice.ok ? "okmsg" : "err"} role="status">{notice.text}</div>}
 
