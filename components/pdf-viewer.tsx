@@ -14,7 +14,7 @@ export type PdfViewerHandle = {
   /** Procura o termo no texto do PDF aberto. Retorna null enquanto o documento não está pronto. */
   search: (term: string) => SearchHit[] | null;
 };
-type Props = { src: string; downloadHref: string; title: string; terms: string[]; evidence: string[]; onReady?: (count: (term: string) => number) => void };
+type Props = { src: string; fallbackSrc?: string | null; downloadHref: string; title: string; terms: string[]; evidence: string[]; onReady?: (count: (term: string) => number) => void };
 
 const normalize = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[-–]/g, " ");
 const ZOOMS = [0.6, 0.8, 1, 1.25, 1.5, 2];
@@ -23,7 +23,7 @@ const ZOOMS = [0.6, 0.8, 1, 1.25, 1.5, 2];
  * Mostra o arquivo original do edital, página por página, com as marcações por cima.
  * O PDF não é convertido: cada página é desenhada pelo PDF.js a partir do arquivo do PNCP.
  */
-export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ src, downloadHref, title, terms, evidence, onReady }, ref) {
+export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ src, fallbackSrc, downloadHref, title, terms, evidence, onReady }, ref) {
   const scroller = useRef<HTMLDivElement>(null);
   const pageRefs = useRef(new Map<number, HTMLDivElement>());
   const canvasRefs = useRef(new Map<number, HTMLCanvasElement>());
@@ -45,7 +45,10 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
     setState("loading"); setPages([]); setLines([]); setMarks([]); setDocHtml(""); renderedWidth.current.clear();
     (async () => {
       try {
-        const response = await fetch(src, { cache: "force-cache" });
+        let response: Response | null = await fetch(src, { cache: "force-cache" }).catch(() => null);
+        // Plano B: o navegador (no Brasil) baixa direto do PNCP quando o servidor não consegue.
+        if ((!response || !response.ok) && fallbackSrc) { const direct = await fetch(fallbackSrc, { cache: "force-cache" }).catch(() => null); if (direct?.ok) response = direct; }
+        if (!response) throw new Error("falha de rede ao baixar o arquivo");
         if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(body.error || `Falha HTTP ${response.status}`); }
         const bytes = new Uint8Array(await response.arrayBuffer());
         if (cancelled) return;
@@ -84,7 +87,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
       }
     })();
     return () => { cancelled = true; renderTasks.current.forEach((task) => task?.cancel?.()); void docRef.current?.destroy?.(); docRef.current = null; };
-  }, [src]);
+  }, [src, fallbackSrc]);
 
   const drawPage = useCallback(async (n: number) => {
     const pdf = docRef.current; const holder = pageRefs.current.get(n); const canvas = canvasRefs.current.get(n);

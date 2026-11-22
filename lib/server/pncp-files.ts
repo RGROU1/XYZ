@@ -39,7 +39,7 @@ export async function listPncpFiles(ref: PncpRef): Promise<PncpFile[]> {
       }
     }
   }
-  if (body === null) throw new Error(`O PNCP não forneceu a lista de arquivos (${lastError}).`);
+  if (body === null) throw new Error(`O PNCP não forneceu a lista de arquivos (${lastError}; servidor ${process.env.VERCEL_REGION || "local"}).`);
   const data = body as { data?: Array<Record<string, any>> } | Array<Record<string, any>>;
   const items: Array<Record<string, any>> = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
   return items

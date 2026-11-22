@@ -17,6 +17,10 @@ const DEST: Record<string, string> = { nova: "Fica na coluna Novas da Triagem", 
 const pncpDate = (value?: string | null) => { if (!value) return "Não informado"; const m = String(value).match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/); return m ? `${m[3]}/${m[2]}/${m[1]}${m[4] ? ` às ${m[4]}:${m[5]}` : ""}` : "Não informado"; };
 const norm = (v: string) => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 function jsonArray(value: unknown): Array<Record<string, unknown>> { const parse = (v: unknown) => Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null) : []; if (typeof value === "string") { try { return parse(JSON.parse(value)); } catch { return []; } } return parse(value); }
+/** Endereço da compra na API do PNCP a partir do número de controle (ex.: 01602022000194-1-000432/2026). */
+function pncpBaseOf(o?: { fonte_json?: Source | null } | null) { const m = String(o?.fonte_json?.numeroControlePNCP || "").match(/^(\d{14})-\d-(\d+)\/(\d{4})$/); return m ? `https://pncp.gov.br/pncp-api/v1/orgaos/${m[1]}/compras/${m[3]}/${Number(m[2])}` : null; }
+async function pncpBase(id: string) { const r = await fetch(`/api/opportunities/${encodeURIComponent(id)}`, { cache: "no-store" }).catch(() => null); if (!r?.ok) return null; const b = await r.json().catch(() => null); return pncpBaseOf(b?.opportunity); }
+function parseFiles(body: unknown): PncpFile[] { const items: Array<Record<string, any>> = Array.isArray(body) ? body : Array.isArray((body as { data?: unknown })?.data) ? (body as { data: Array<Record<string, any>> }).data : []; return items.filter((x) => x.statusAtivo !== false).map((x, i) => ({ seq: Number(x.sequencialDocumento ?? i + 1), name: String(x.titulo || x.nomeArquivo || x.tipoDocumentoNome || `Arquivo ${i + 1}`).slice(0, 240), type: x.tipoDocumentoNome ? String(x.tipoDocumentoNome) : null, publishedAt: x.dataPublicacaoPncp ? String(x.dataPublicacaoPncp) : null })).filter((f) => Number.isInteger(f.seq) && f.seq > 0); }
 const DOC = <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/></svg>;
 
 function Ring({ v }: { v: number }) {
@@ -33,6 +37,7 @@ export default function EditalPage() {
   const [busy, setBusy] = useState(""); const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null); const [moved, setMoved] = useState(false);
   const [q, setQ] = useState(""); const [hits, setHits] = useState<SearchHit[] | null>(null); const [searched, setSearched] = useState("");
   const [answer, setAnswer] = useState(""); const [asked, setAsked] = useState(""); const [citations, setCitations] = useState<Citation[]>([]);
+  const [direct, setDirect] = useState<string | null>(null);
   const [counter, setCounter] = useState<((term: string) => number) | null>(null);
   const viewer = useRef<PdfViewerHandle>(null);
   const mirror = useRef<HTMLDivElement>(null);
@@ -49,6 +54,8 @@ export default function EditalPage() {
   useEffect(() => {
     let alive = true; setFiles(null); setFilesError("");
     fetch(`/api/opportunities/${encodeURIComponent(id)}/files`, { signal: AbortSignal.timeout(45000) }).then(async (r) => { const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`); return b.files as PncpFile[]; })
+      // Plano B: o servidor não alcançou o PNCP; o navegador (no Brasil) consulta a lista direto.
+      .catch(async (serverError) => { const base = await pncpBase(id); if (!base) throw serverError; const r = await fetch(`${base}/arquivos`, { signal: AbortSignal.timeout(30000) }).catch(() => null); if (!r?.ok) throw serverError; setDirect(base); return parseFiles(await r.json()); })
       .then((list) => { if (!alive) return; setFiles(list); const main = list.find((f) => /edital/i.test(`${f.type} ${f.name}`)) ?? list[0]; setActive(main ? main.seq : null); })
       .catch((e) => { if (alive) { setFiles([]); setFilesError(e instanceof Error && e.name === "TimeoutError" ? "O PNCP demorou mais de 45 segundos para responder." : e instanceof Error ? e.message : "Não foi possível listar os arquivos."); } });
     return () => { alive = false; };
@@ -121,7 +128,7 @@ export default function EditalPage() {
       </div>
       <div className="dlbl">Arquivos publicados no PNCP</div>
       {files === null ? <p className="sub">Consultando o PNCP…</p> : !files.length ? <p className="sub">{filesError || "O PNCP não lista arquivos para esta compra."}{pncpPage && <> <a href={pncpPage} target="_blank" rel="noreferrer">Abrir esta compra no portal do PNCP</a>.</>}</p> :
-        <div className="files">{files.map((f) => <div className="file" key={f.seq} style={f.seq === active ? { borderColor: "var(--cc,var(--brand))" } : undefined}>{DOC}<div><b>{f.name}</b><small>{[f.type, f.publishedAt ? `publicado em ${pncpDate(f.publishedAt).slice(0, 10)}` : null].filter(Boolean).join(" · ")}</small></div><button className="btn small" type="button" onClick={() => { setActive(f.seq); setCounter(null); mirror.current?.scrollIntoView({ block: "start" }); }}>Ver documento</button><a className="btn small" href={`/api/opportunities/${encodeURIComponent(id)}/files/${f.seq}?download=1`}>Baixar</a></div>)}</div>}
+        <div className="files">{files.map((f) => <div className="file" key={f.seq} style={f.seq === active ? { borderColor: "var(--cc,var(--brand))" } : undefined}>{DOC}<div><b>{f.name}</b><small>{[f.type, f.publishedAt ? `publicado em ${pncpDate(f.publishedAt).slice(0, 10)}` : null].filter(Boolean).join(" · ")}</small></div><button className="btn small" type="button" onClick={() => { setActive(f.seq); setCounter(null); mirror.current?.scrollIntoView({ block: "start" }); }}>Ver documento</button><a className="btn small" href={direct ? `${direct}/arquivos/${f.seq}` : `/api/opportunities/${encodeURIComponent(id)}/files/${f.seq}?download=1`}>Baixar</a></div>)}</div>}
     </div>
     {notice && <div className={notice.ok ? "okmsg" : "err"} role="status">{notice.text}</div>}
 
@@ -152,7 +159,7 @@ export default function EditalPage() {
     </div>
 
     <div className="mirror" ref={mirror}>
-      {file ? <PdfViewer ref={viewer} key={file.seq} src={`/api/opportunities/${encodeURIComponent(id)}/files/${file.seq}`} downloadHref={`/api/opportunities/${encodeURIComponent(id)}/files/${file.seq}?download=1`} title={`${file.name} · ${o.orgao}`} terms={markTerms} evidence={evidenceTexts} onReady={(count) => setCounter(() => count)}/>
+      {file ? <PdfViewer ref={viewer} key={file.seq} src={`/api/opportunities/${encodeURIComponent(id)}/files/${file.seq}`} fallbackSrc={pncpBaseOf(o) ? `${pncpBaseOf(o)}/arquivos/${file.seq}` : null} downloadHref={`/api/opportunities/${encodeURIComponent(id)}/files/${file.seq}?download=1`} title={`${file.name} · ${o.orgao}`} terms={markTerms} evidence={evidenceTexts} onReady={(count) => setCounter(() => count)}/>
         : files && <div className="card empty"><b>Documento indisponível</b><br/>{filesError || "O PNCP não publicou arquivos para esta compra."}</div>}
     </div>
   </section>;
