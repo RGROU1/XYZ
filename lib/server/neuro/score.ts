@@ -131,7 +131,8 @@ export function evaluateItem(item: NeuroItem, groupTerms: NeuroTerm[], group: st
   const found = (terms: NeuroTerm[]) => terms.filter((term) => containsTerm(item.texto, term.termo));
   const anchorHits = found(anchors);
   const contextHits = found(contexts);
-  const exclusionHits = found(exclusions);
+  // Exclusão contida numa âncora encontrada não vale (ex.: "BOMBA DE INFUSÃO" dentro de "PREENCHIMENTO BOMBA DE INFUSÃO").
+  const exclusionHits = found(exclusions).filter((term) => !anchorHits.some((anchor) => containsTerm(anchor.termo, term.termo)));
   const sim = itemSimilarity(item, [...anchors, ...contexts], group);
 
   const semantic = sim.value * NEURO.semanticMax;
