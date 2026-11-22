@@ -2,9 +2,9 @@
 
 Painel web que coleta licitações abertas no PNCP, pontua cada edital contra o vocabulário dos sete segmentos da SisnacMed e mostra o documento original com as palavras-chave marcadas.
 
-Stack: Next.js, Supabase/PostgreSQL, Vercel e API do Claude para a análise do edital (a troca do código atual em OpenAI para o Claude está pendente, ver Limitações).
+Stack: Next.js, Supabase/PostgreSQL, Vercel e API do Claude para a análise do edital (definir entre OpenAI para o Claude ler as Limitações).
 
-O painel é público, sem login. As chaves ficam só no servidor.
+O painel é público, sem login. As chaves ficam só no servidor. (definir)
 
 ## Sumário
 
@@ -22,7 +22,7 @@ O painel é público, sem login. As chaves ficam só no servidor.
 
 | Tela | Função |
 |---|---|
-| Visão geral | Indicadores, gráfico por segmento e faixa de aderência, e a lista só das licitações com 80% ou mais |
+| Visão geral | Indicadores, gráfico por segmento e faixa de aderência, e a lista só das licitações com aderência as key words definidas com 80% ou mais |
 | Oportunidades | Lista geral dos editais coletados, da maior para a menor aderência, com filtros de texto, região, UF, segmento, status e prazo |
 | Triagem | Quadro com quatro colunas (Novas, Em análise, Aprovadas, Descartadas). Arraste o edital ou use "Mover para"; o descarte pede motivo |
 | Detalhe do edital | Dados do PNCP, triagem (nova, em análise, aprovada, descartada com motivo), arquivos publicados e o PDF original página por página, com marcações e busca de termos |
