@@ -1,6 +1,12 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": [
+    "gru1"
+  ],
   "crons": [
-    { "path": "/api/scheduled/ingestion", "schedule": "0 9 * * 1" }
+    {
+      "path": "/api/scheduled/ingestion",
+      "schedule": "0 9 * * 1"
+    }
   ]
 }
