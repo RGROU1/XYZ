@@ -70,3 +70,10 @@ test('duas âncoras longas chegam a 80%', () => {
   const r=scoreOpportunity('Dispensário eletrônico de medicamentos com armazenamento automatizado de medicamentos',[term('dispensário eletrônico de medicamentos'),term('armazenamento automatizado de medicamentos')],segments);
   assert.equal(r.score,80);
 });
+test('aceita singular e plural do termo', () => {
+  assert.equal(scoreOpportunity('Aquisição de dispensários eletrônicos',[term('dispensário eletrônico')],segments).matches.length,1);
+  assert.equal(scoreOpportunity('Fornecimento de seringas e agulhas',[term('seringa')],segments).matches.length,1);
+  assert.equal(scoreOpportunity('Bomba de infusão e equipos',[term('bombas de infusão')],segments).matches.length,1);
+  assert.equal(scoreOpportunity('Kit para injeções',[term('injeção')],segments).matches.length,1);
+  assert.equal(scoreOpportunity('Material hospitalar',[term('hospital')],segments).matches.length,0);
+});

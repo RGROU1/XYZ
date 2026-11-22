@@ -13,7 +13,10 @@ export const SEARCH_HORIZON_DAYS = 15;
 export const MODALITIES = [6, 8, 4, 7, 5] as const;
 /** Uma página por vez: com 4 em paralelo o PNCP passou a responder HTTP 429 (limite de requisições). */
 const PARALLEL_PAGES = 1;
-const PAGE_PAUSE_MS = 400;
+/** Pausa entre páginas: com 0,4 s o PNCP começava a responder 429 depois de poucas páginas. */
+const PAGE_PAUSE_MS = 1200;
+/** Uma varredura que não termina em 7 dias recomeça, para não trabalhar com uma lista velha. */
+const SWEEP_MAX_DAYS = 7;
 const FETCH_BUDGET_MS = 230000;
 
 type PncpRow = Record<string, any>;
@@ -99,6 +102,14 @@ function toRow(item: PncpRow, scores: ReturnType<typeof scoreBySegment>, connect
   };
 }
 
+/** Resumo do avanço da varredura por modalidade, para a mensagem da coleta. */
+function progress(cursors: Record<string, { next: number; total: number; done: boolean }>) {
+  const read = MODALITIES.reduce((sum, m) => { const c = cursors[String(m)]; return sum + (c ? c.total - Math.max(0, c.next) : 0); }, 0);
+  const known = MODALITIES.reduce((sum, m) => sum + (cursors[String(m)]?.total ?? 0), 0);
+  const pending = MODALITIES.filter((m) => !cursors[String(m)]).length;
+  return `Varredura: ${read} de ${known} páginas conhecidas${pending ? `, ${pending} modalidades ainda não iniciadas` : ""}`;
+}
+
 export async function syncPncp(origin: "manual" | "agendada" = "manual") {
   const db = getSupabaseAdmin();
   const started = new Date().toISOString();
@@ -115,14 +126,21 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
   let received = 0;
   let newCount = 0;
   try {
-    const horizon = new Date();
-    horizon.setUTCDate(horizon.getUTCDate() + SEARCH_HORIZON_DAYS);
-    const dateFinal = pncpDate(horizon);
     const config = connector.config_json ?? {};
     const scanDay = new Date().toISOString().slice(0, 10);
-    // Cursor por modalidade: cada rodada continua de onde a anterior parou; num novo dia, recomeça.
-    const sameDay = config.scan_day === scanDay && config.horizon_days === SEARCH_HORIZON_DAYS && config.cursors;
-    const cursors: Record<string, { next: number; total: number; done: boolean }> = sameDay ? { ...config.cursors } : {};
+    // Varredura completa de todas as páginas de todas as modalidades, dividida em rodadas.
+    // Antes o ponto de parada era zerado a cada dia: como o PNCP limita as consultas, a varredura
+    // nunca chegava ao fim e as modalidades depois do Pregão eletrônico nem eram lidas.
+    // Agora cada rodada continua de onde a anterior parou, até terminar; só então começa outra.
+    const sweepStarted = typeof config.sweep_started === "string" ? config.sweep_started : null;
+    const sweepAgeDays = sweepStarted ? (Date.now() - Date.parse(sweepStarted)) / 86400000 : Infinity;
+    const resume = Boolean(config.cursors) && !config.scan_complete && config.horizon_days === SEARCH_HORIZON_DAYS && typeof config.sweep_date_final === "string" && sweepAgeDays < SWEEP_MAX_DAYS;
+    const horizon = new Date();
+    horizon.setUTCDate(horizon.getUTCDate() + SEARCH_HORIZON_DAYS);
+    // A data-limite fica fixa durante a varredura, para as páginas não mudarem de lugar entre as rodadas.
+    const dateFinal: string = resume ? config.sweep_date_final : pncpDate(horizon);
+    const sweepStart: string = resume && sweepStarted ? sweepStarted : started;
+    const cursors: Record<string, { next: number; total: number; done: boolean }> = resume ? { ...config.cursors } : {};
     const fetchDeadline = Date.now() + FETCH_BUDGET_MS;
     const collected: PncpRow[] = [];
     let pagesRead = 0;
@@ -217,8 +235,8 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual") {
     }
 
     const finished = new Date().toISOString();
-    await db.from("conectores_fonte").update({ status: "conectado", ativo: true, ultima_sincronizacao: finished, total_coletado: Number(connector.total_coletado || 0) + newCount, ultima_mensagem: null, config_json: { ...config, scan_day: scanDay, horizon_days: SEARCH_HORIZON_DAYS, modalities: MODALITIES, cursors, scan_complete: scanComplete } }).eq("id", connector.id);
-    await db.from("sync_runs").update({ status: "concluida", itens_recebidos: received, itens_novos: newCount, concluida_em: finished, mensagem: `${received} retornados em ${pagesRead} páginas; ${newCount} novos. ${rateLimited ? "PNCP limitou as consultas; a varredura continua na próxima rodada" : scanComplete ? "Varredura do dia concluída" : "Varredura do dia continua na próxima rodada"}. Encerramento até ${dateFinal}.` }).eq("id", run.id);
+    await db.from("conectores_fonte").update({ status: "conectado", ativo: true, ultima_sincronizacao: finished, total_coletado: Number(connector.total_coletado || 0) + newCount, ultima_mensagem: null, config_json: { ...config, scan_day: scanDay, horizon_days: SEARCH_HORIZON_DAYS, modalities: MODALITIES, cursors, scan_complete: scanComplete, sweep_started: sweepStart, sweep_date_final: dateFinal, ultima_rodada: { recebidos: received, unicos: uniqueItems.size, com_aderencia: normalizedItems.length, novos: newCount, paginas: pagesRead } } }).eq("id", connector.id);
+    await db.from("sync_runs").update({ status: "concluida", itens_recebidos: received, itens_novos: newCount, concluida_em: finished, mensagem: `${received} retornados em ${pagesRead} páginas; ${normalizedItems.length} com termo do Mapa de termos e prazo aberto, gravados; ${newCount} novos. ${progress(cursors)}. ${rateLimited ? "PNCP limitou as consultas; a varredura continua na próxima rodada" : scanComplete ? "Varredura completa concluída; a próxima rodada começa outra" : "A varredura continua na próxima rodada"}. Encerramento até ${dateFinal}.` }).eq("id", run.id);
     return { runId: run.id, received, newCount, saved: rows.length, pagesRead, finishedAt: finished, scanComplete };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Falha inesperada na sincronização PNCP.";
