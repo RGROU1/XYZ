@@ -108,6 +108,8 @@ Controle de acesso por usuário (o painel é de acesso aberto por decisão de ne
 | Arquivos | Supabase Storage, bucket privado `licitacoes` | Cópia dos documentos do edital, obtidos do PNCP ou enviados pela equipe |
 | Inteligência artificial | API do Claude | Leitura semântica para classificação (Claude Haiku 5.5) e análise documental (Claude Opus 5.5) |
 
+Os diagramas detalhados de componentes, da coleta semanal, da página do edital e da metodologia de classificação estão em [`docs/DIAGRAMAS.md`](docs/DIAGRAMAS.md).
+
 **Princípio de isolamento:** o navegador não acessa diretamente o banco nem a API de IA. Todas as credenciais residem em variáveis de ambiente do servidor, e o banco é acessado exclusivamente pela API da aplicação com a credencial de serviço.
 
 ## 6. Aquisição de dados
