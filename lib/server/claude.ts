@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { DocumentBlockParam, TextBlockParam } from "@anthropic-ai/sdk/resources/messages";
+import type { DocumentBlockParam, MessageParam, TextBlockParam } from "@anthropic-ai/sdk/resources/messages";
 import mammoth from "mammoth";
 import type { DatabaseClient } from "@/lib/server/supabase";
 
@@ -24,15 +24,20 @@ export function getClaudeClient() {
 export type EditalCitation = { document: string; page: number | null; endPage: number | null; excerpt: string };
 export type EditalAnswer = { answer: string; citations: EditalCitation[]; documents: number; omitted: string[] };
 export type EditalMode = "pergunta" | "resumo";
+/** Troca anterior da conversa sobre o mesmo edital, para perguntas de acompanhamento. */
+export type EditalTurn = { question: string; answer: string };
 
 type StoredDocument = { id: string; documento_nome: string; storage_path: string | null; mime_type: string | null };
 
 const SYSTEM_PROMPT = [
   "Você analisa editais de licitações públicas brasileiras para a equipe comercial da SisnacMed.",
-  "Use exclusivamente os documentos anexados. Não use conhecimento externo e não suponha requisitos, prazos, valores, quantidades ou páginas.",
+  "O usuário pode fazer qualquer pergunta, tirar dúvidas ou pedir sugestões sobre o edital (por exemplo: o que é exigido, como montar a proposta, quais riscos observar, se vale participar).",
+  "Fatos sobre o edital vêm exclusivamente dos documentos anexados: não suponha requisitos, prazos, valores, quantidades ou páginas.",
   "Quando a informação não estiver nos documentos, diga claramente que não foi encontrada nos anexos lidos.",
   "Cite o trecho de origem de cada afirmação factual.",
+  "Em pedidos de sugestão ou opinião, recomende com base no que os documentos dizem e deixe explícito o que é recomendação e o que está escrito no edital.",
   "Responda em português do Brasil, em linguagem direta, sem jargão e sem emojis.",
+  "Escreva em texto simples, sem Markdown: nada de asteriscos, cerquilhas ou tabelas. Use listas com hífen quando ajudar a leitura.",
 ].join(" ");
 
 const SUMMARY_REQUEST = [
@@ -102,20 +107,33 @@ async function loadDocumentBlocks(db: DatabaseClient, licitacaoId: string) {
   return { blocks, omitted };
 }
 
-export async function askEdital(db: DatabaseClient, licitacaoId: string, mode: EditalMode, question: string, context: { edital?: string | null; orgao?: string | null }): Promise<EditalAnswer> {
+export async function askEdital(db: DatabaseClient, licitacaoId: string, mode: EditalMode, question: string, context: { edital?: string | null; orgao?: string | null }, history: EditalTurn[] = []): Promise<EditalAnswer> {
   const { blocks, omitted } = await loadDocumentBlocks(db, licitacaoId);
   if (!blocks.length) {
-    return { answer: "Nenhum anexo lido ainda. Clique em \"Ler anexos\" para baixar os documentos do PNCP e depois faça a pergunta.", citations: [], documents: 0, omitted };
+    return { answer: "Nenhum anexo lido ainda. Clique em \"Ler anexos\" para baixar os documentos do PNCP ou envie o PDF do edital, e depois faça a pergunta.", citations: [], documents: 0, omitted };
   }
   const header = `Edital ${context.edital ?? "sem número"}${context.orgao ? `, ${context.orgao}` : ""}.`;
-  const request: TextBlockParam = { type: "text", text: `${header}\n\n${mode === "resumo" ? SUMMARY_REQUEST : `Pergunta: ${question}`}` };
+  const current = mode === "resumo" ? SUMMARY_REQUEST : question;
+  // Os documentos ficam sempre na primeira mensagem: o prefixo continua igual entre perguntas
+  // e o cache da leitura é reaproveitado ao longo da conversa.
+  const turns = [...history.filter((t) => t.question && t.answer), { question: current, answer: "" }];
+  const messages: MessageParam[] = [];
+  turns.forEach((turn, i) => {
+    if (i === 0) {
+      const first: TextBlockParam = { type: "text", text: `${header}\n\n${turn.question}` };
+      messages.push({ role: "user", content: [...blocks, first] });
+    } else {
+      messages.push({ role: "user", content: turn.question });
+    }
+    if (turn.answer) messages.push({ role: "assistant", content: turn.answer });
+  });
 
   const client = getClaudeClient();
   const stream = client.messages.stream({
     model: CLAUDE_MODEL,
     max_tokens: mode === "resumo" ? 8000 : 4000,
     system: SYSTEM_PROMPT,
-    messages: [{ role: "user", content: [...blocks, request] }],
+    messages,
   });
   const message = await stream.finalMessage();
 
