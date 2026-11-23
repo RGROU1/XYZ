@@ -35,7 +35,7 @@ flowchart TB
 
   subgraph UI["Interface · React 19 no navegador"]
     P1["Painel · Oportunidades · Triagem<br/>Mapa de termos · Conectores · Settings"]:::ui
-    P2["Página do edital<br/>PDF com marcações, busca, resumo,<br/>perguntas com citação, envio de PDF"]:::ui
+    P2["Página do edital<br/>PDF com marcações, resumo,<br/>Pergunte sobre o edital, envio de PDF"]:::ui
   end
 
   subgraph VER["Vercel · Next.js 16 · Node.js 22 · região gru1"]
@@ -154,8 +154,8 @@ sequenceDiagram
     PG->>AP: POST /upload/complete
     AP->>DB: edital_documentos + edital_chunks + evidências
   end
-  Note over PG: Marcações em vermelho e busca textual rodam no navegador, sem IA
-  US->>PG: Resumir edital ou fazer pergunta
+  Note over PG: Marcações em vermelho dos termos rodam no navegador, sem IA
+  US->>PG: Resumir edital ou Pergunte sobre o edital (com as 6 trocas anteriores)
   PG->>AP: POST /ask
   AP->>ST: baixa até 10 documentos (cerca de 22 MB)
   AP->>OP: documentos completos + pergunta, citações habilitadas
@@ -240,9 +240,9 @@ flowchart TB
   subgraph P2["Parte 2 · Ler e conversar com o edital"]
     D1["PDF do edital<br/>vindo do PNCP ou enviado pela equipe"]:::step
     K1["Chunks · o texto é cortado em trechos<br/>de cerca de 1.000 tokens, com página e seção"]:::step
-    M1["Marcações em vermelho e busca<br/>os termos do Mapa aparecem destacados<br/>no PDF, sem uso de IA"]:::rule
+    M1["Marcações em vermelho<br/>os termos do Mapa aparecem destacados<br/>no PDF, sem uso de IA"]:::rule
     EV["Evidências<br/>trechos que contêm termos do Mapa<br/>viram prova na página do edital"]:::rule
-    Q1["Pergunta da equipe<br/>ex.: qual o prazo de entrega?"]:::step
+    Q1["Pergunte sobre o edital<br/>perguntas, dúvidas ou sugestões<br/>ex.: qual o prazo de entrega?"]:::step
     A1["O Claude lê o edital inteiro<br/>e responde citando documento,<br/>página e trecho de origem"]:::neural
     V1["Previsto, não ativo hoje<br/>Embeddings: cada trecho vira um vetor numérico<br/>RAG vetorial: a busca escolhe só os trechos<br/>mais parecidos com a pergunta"]:::off
     D1 --> M1
