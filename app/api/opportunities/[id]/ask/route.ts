@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { askEdital, hasClaudeConfig } from "@/lib/server/claude";
+import { askEdital, hasClaudeConfig, type EditalTurn } from "@/lib/server/claude";
 import { getSupabaseAdmin } from "@/lib/server/supabase";
 import { rejectCrossSiteMutation } from "@/lib/server/http";
 
@@ -14,13 +14,19 @@ export async function POST(request: NextRequest, { params }: Context) {
   const { id } = await params;
   const body = await request.json().catch(() => ({}));
   const mode = body.mode === "resumo" ? "resumo" : "pergunta";
-  const question = typeof body.question === "string" ? body.question.trim().slice(0, 1200) : "";
+  const question = typeof body.question === "string" ? body.question.trim().slice(0, 2000) : "";
+  // Até 6 trocas anteriores da conversa, para perguntas de acompanhamento ("e o prazo disso?").
+  const history: EditalTurn[] = (Array.isArray(body.history) ? body.history : [])
+    .filter((t: unknown): t is Record<string, unknown> => typeof t === "object" && t !== null)
+    .map((t: Record<string, unknown>) => ({ question: String(t.question ?? "").trim().slice(0, 2000), answer: String(t.answer ?? "").trim().slice(0, 8000) }))
+    .filter((t: EditalTurn) => t.question && t.answer)
+    .slice(-6);
   if (mode === "pergunta" && question.length < 3) return NextResponse.json({ error: "Escreva uma pergunta com pelo menos 3 caracteres." }, { status: 400 });
   try {
     const db = getSupabaseAdmin();
     const { data: opportunity } = await db.from("licitacoes").select("id,numero_edital,orgao").eq("id", id).maybeSingle();
     if (!opportunity) return NextResponse.json({ error: "Licitação não encontrada." }, { status: 404 });
-    const result = await askEdital(db, id, mode, question, { edital: opportunity.numero_edital, orgao: opportunity.orgao });
+    const result = await askEdital(db, id, mode, question, { edital: opportunity.numero_edital, orgao: opportunity.orgao }, history);
     return NextResponse.json(result, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Falha ao consultar os anexos.";
