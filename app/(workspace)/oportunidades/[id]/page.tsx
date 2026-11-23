@@ -181,8 +181,8 @@ export default function EditalPage() {
           {extra && extra.length > 0 && <div className="kw-more"><small>Outros termos do Mapa de termos neste documento</small><div>{extra.slice(0, 16).map((x) => <button key={x.k} type="button" className="pchip" onClick={() => goToTerm(x.k)}>{x.k} · {x.n}×</button>)}{extra.length > 16 && <span className="pchip">+{extra.length - 16}</span>}</div></div>}
         </div>
       </div>
-      <aside className="card ask" aria-label="Pergunte sobre o edital">
-        <div className="card-h"><div><h2>Pergunte sobre o edital</h2><small>Tire dúvidas, faça perguntas ou peça sugestões. A API do Claude lê o edital e os anexos e responde citando o documento e a página.</small></div></div>
+      <aside className="card ask" aria-label="Faça buscas no edital">
+        <div className="card-h"><div><h2>Faça buscas no edital</h2><small>Pergunte qualquer coisa sobre o edital: o que ele está solicitando, uma dúvida sobre um item, uma sugestão para a proposta. A API do Claude lê o edital e os anexos e responde citando o documento e a página.</small></div></div>
         <div className="chat" aria-live="polite">
           {!turns.length && <div className="msg a">{payload?.documents.length ? `${payload.documents.length} ${payload.documents.length === 1 ? "documento lido" : "documentos lidos"}. Escreva sua pergunta abaixo.` : "Na primeira pergunta, o Radar lê o edital e os anexos do PNCP. Isso pode levar de 1 a 2 minutos; as perguntas seguintes são mais rápidas."}</div>}
           {turns.map((t, i) => <div key={i} className="turn">
@@ -193,7 +193,7 @@ export default function EditalPage() {
           <div ref={chatEnd}/>
         </div>
         <form className="askf ask-box" onSubmit={submit}>
-          <textarea className="input" rows={3} placeholder="Ex.: Quais documentos de habilitação são exigidos? Vale a pena participar? Que riscos devo observar na proposta?" aria-label="Pergunta sobre o edital" value={q} maxLength={2000} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey}/>
+          <textarea className="input" rows={3} placeholder="Ex.: O que o edital está solicitando? Estou com dúvida sobre a habilitação técnica. Que riscos devo observar na proposta?" aria-label="Busca no edital" value={q} maxLength={2000} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey}/>
           <div className="ask-row"><small>Enter envia · Shift+Enter quebra a linha</small><button className="btn primary" type="submit" disabled={Boolean(busy) || q.trim().length < 3}>{busy === "ask" ? "Consultando…" : "Perguntar"}</button></div>
         </form>
         <div className="ask-ai"><div className="head-actions"><button className="btn small" type="button" disabled={Boolean(busy)} onClick={() => void ask("resumo")}>{busy === "sum" ? "Resumindo…" : "Resumir edital"}</button><button className="btn small" type="button" disabled={Boolean(busy)} onClick={() => void readAttachments()} title="Baixa de novo os arquivos do PNCP">{busy === "docs" ? "Lendo os anexos…" : "Reler anexos do PNCP"}</button>{turns.length > 0 && <button className="btn small" type="button" disabled={Boolean(busy)} onClick={() => setTurns([])}>Nova conversa</button>}</div></div>

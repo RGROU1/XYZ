@@ -66,7 +66,7 @@ export default function SettingsPage() {
         </section>
         <section className="msec" id="m5"><h3><span className="k">05</span>Análise do edital</h3>
           <p>A página do edital exibe o arquivo original do PNCP, página a página, com os termos e as evidências da classificação destacados. Os termos listados na evidência levam a leitura ao trecho correspondente no documento aberto.</p>
-          <p>A função Ler anexos obtém os documentos no PNCP e os armazena no Supabase. Quando o PNCP não disponibiliza o arquivo, a interface oferece o acesso ao sistema de compras do órgão e o envio manual do PDF ou DOCX, com limite de 20 MB. A seção Pergunte sobre o edital recebe qualquer pergunta, dúvida ou pedido de sugestão em texto livre e submete o edital e os anexos à API do Claude, que responde com citação do documento e da página de cada informação. A conversa mantém o contexto das perguntas anteriores, e a função Resumir edital gera o resumo executivo.</p>
+          <p>A função Ler anexos obtém os documentos no PNCP e os armazena no Supabase. Quando o PNCP não disponibiliza o arquivo, a interface oferece o acesso ao sistema de compras do órgão e o envio manual do PDF ou DOCX, com limite de 20 MB. A seção Faça buscas no edital recebe qualquer pergunta, dúvida ou pedido de sugestão em texto livre e submete o edital e os anexos à API do Claude, que responde com citação do documento e da página de cada informação. A conversa mantém o contexto das perguntas anteriores, e a função Resumir edital gera o resumo executivo.</p>
         </section>
         <section className="msec" id="m7"><h3><span className="k">06</span>Limitações conhecidas</h3>
           <ul style={{ margin: 0, paddingLeft: 20, fontSize: 13.5, display: "grid", gap: 6 }}>
