@@ -114,7 +114,7 @@ export default function EditalPage() {
     if (mode === "pergunta" && question.length < 3) return;
     if (!payload?.documents.length && !(await readAttachments())) return;
     const history = turns.filter((t) => !t.pending && !t.failed && t.answer).slice(-6).map((t) => ({ question: t.question, answer: t.answer }));
-    setBusy(mode === "resumo" ? "sum" : "ask"); setNotice(null); if (mode === "pergunta") setQ("");
+    setBusy(mode === "resumo" ? "sum" : "ask"); setNotice(null); viewer.current?.clearFocus(); if (mode === "pergunta") setQ("");
     setTurns((cur) => [...cur, { question, label: mode === "resumo" ? "Resumo do edital" : question, answer: "", citations: [], pending: true }]);
     const finish = (patch: Partial<Turn>) => setTurns((cur) => cur.map((t, i) => i === cur.length - 1 ? { ...t, ...patch, pending: false } : t));
     try {
@@ -196,7 +196,7 @@ export default function EditalPage() {
           <textarea className="input" rows={3} placeholder="Ex.: O que o edital está solicitando? Estou com dúvida sobre a habilitação técnica. Que riscos devo observar na proposta?" aria-label="Busca no edital" value={q} maxLength={2000} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey}/>
           <div className="ask-row"><small>Enter envia · Shift+Enter quebra a linha</small><button className="btn primary" type="submit" disabled={Boolean(busy) || q.trim().length < 3}>{busy === "ask" ? "Consultando…" : "Perguntar"}</button></div>
         </form>
-        <div className="ask-ai"><div className="head-actions"><button className="btn small" type="button" disabled={Boolean(busy)} onClick={() => void ask("resumo")}>{busy === "sum" ? "Resumindo…" : "Resumir edital"}</button><button className="btn small" type="button" disabled={Boolean(busy)} onClick={() => void readAttachments()} title="Baixa de novo os arquivos do PNCP">{busy === "docs" ? "Lendo os anexos…" : "Reler anexos do PNCP"}</button>{turns.length > 0 && <button className="btn small" type="button" disabled={Boolean(busy)} onClick={() => setTurns([])}>Nova conversa</button>}</div></div>
+        <div className="ask-ai"><div className="head-actions"><button className="btn small" type="button" disabled={Boolean(busy)} onClick={() => void ask("resumo")}>{busy === "sum" ? "Resumindo…" : "Resumir edital"}</button><button className="btn small" type="button" disabled={Boolean(busy)} onClick={() => void readAttachments()} title="Baixa de novo os arquivos do PNCP">{busy === "docs" ? "Lendo os anexos…" : "Reler anexos do PNCP"}</button>{turns.length > 0 && <button className="btn small" type="button" disabled={Boolean(busy)} onClick={() => { setTurns([]); viewer.current?.clearFocus(); }}>Nova conversa</button>}</div></div>
       </aside>
     </div>
 
