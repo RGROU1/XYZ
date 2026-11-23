@@ -279,7 +279,7 @@ A contratação assume o melhor segmento, ordenado primeiro pela decisão e depo
 
 **Obtenção do documento.** Os documentos publicados são listados e obtidos do PNCP por intermédio de um proxy do servidor que aceita exclusivamente domínios do portal e limita o tamanho a 50 MB. Quando o servidor não obtém resposta do PNCP, a interface consulta o portal diretamente a partir do navegador do usuário. Na ausência do documento no PNCP, a página do edital oferece acesso ao sistema de compras do órgão (`linkSistemaOrigem`) e permite o envio manual do PDF ou DOCX (até 20 MB), transmitido diretamente ao bucket privado por endereço assinado e processado em seguida.
 
-**Leitura.** O documento é exibido página a página, com marcação de todos os termos ativos do vocabulário e busca textual. Essa funcionalidade não utiliza IA.
+**Leitura.** O documento é exibido página a página, com marcação de todos os termos ativos do vocabulário. Essa funcionalidade não utiliza IA.
 
 **Resumo e consulta.** A seção Pergunte sobre o edital aceita perguntas, dúvidas e pedidos de sugestão em texto livre; a conversa envia as seis trocas anteriores para dar contexto às perguntas de acompanhamento. Essa seção e a função Resumir edital submetem até dez documentos, somando cerca de 22 MB, ao **Claude Opus 5.5** (`CLAUDE_MODEL`), com citação nativa habilitada. O modelo é instruído a extrair fatos exclusivamente dos documentos, a citar o trecho de origem, a declarar a ausência da informação quando for o caso e, em pedidos de sugestão, a separar o que é recomendação do que consta no edital. Cada citação indica documento, página e trecho. O resumo segue estrutura fixa: objeto e lotes, modalidade e sessão, prazos de entrega e vigência, habilitação técnica, amostra, garantia e assistência, valor estimado e pontos de atenção.
 
@@ -459,7 +459,7 @@ O conjunto automatizado contém 58 testes (`node:test`) cobrindo o motor de regr
 - A leitura semântica depende da disponibilidade, do limite de uso e do custo da API do Claude. Editais não avaliados em um lote são tratados na varredura seguinte.
 - O PNCP aplica limite de requisições e apresenta instabilidade, o que pode estender a varredura por diversos lotes.
 - Com periodicidade semanal e janela de 15 dias, contratações publicadas e encerradas entre duas coletas não são capturadas.
-- A busca textual no leitor não opera em documentos digitalizados sem camada de texto; o resumo e a consulta por IA operam, pois o modelo interpreta a imagem da página.
+- As marcações de termos no leitor não operam em documentos digitalizados sem camada de texto; o resumo e as perguntas sobre o edital operam, pois o modelo interpreta a imagem da página.
 - A análise documental considera até dez documentos e cerca de 22 MB por consulta; documentos excedentes são informados na resposta.
 - A aderência expressa compatibilidade com o portfólio; não representa probabilidade de êxito nem conformidade técnica.
 
