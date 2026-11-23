@@ -76,7 +76,7 @@ function Frame({ children }: { children: React.ReactNode }) {
         </div>
       </header>
       {children}
-      <footer className="foot"><span>&copy; 2026 Rafael Grou. Todos os direitos reservados.</span><span className="pb">Powered by
+      <footer className="foot"><span className="pb">Powered by
         <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.2 2.5 4 14h7.2l-.6 7.5L20 10h-7.3z" fill="currentColor"/></svg>Supabase</span>
         <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 22 20.5H2z" fill="currentColor"/></svg>Vercel</span>
         <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9 4.9 19.1" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"/></svg>Claude</span></span></footer>

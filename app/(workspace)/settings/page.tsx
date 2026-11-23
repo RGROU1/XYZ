@@ -65,13 +65,13 @@ export default function SettingsPage() {
             <tr><td><code>sync_runs</code> · <code>conectores_fonte</code></td><td>Histórico de cada coleta e estado das fontes</td></tr></tbody></table>
         </section>
         <section className="msec" id="m5"><h3><span className="k">05</span>Análise do edital</h3>
-          <p>A página do edital exibe o arquivo original do PNCP, página a página, com os termos e as evidências da classificação destacados. A busca de termos localiza ocorrências no documento aberto e posiciona a leitura no trecho correspondente.</p>
-          <p>A função Ler anexos obtém os documentos no PNCP e os armazena no Supabase. Quando o PNCP não disponibiliza o arquivo, a interface oferece o acesso ao sistema de compras do órgão e o envio manual do PDF ou DOCX, com limite de 20 MB. As funções Resumir edital e Perguntar com IA submetem os anexos à API do Claude, que responde com citação do documento e da página de cada informação.</p>
+          <p>A página do edital exibe o arquivo original do PNCP, página a página, com os termos e as evidências da classificação destacados. Os termos listados na evidência levam a leitura ao trecho correspondente no documento aberto.</p>
+          <p>A função Ler anexos obtém os documentos no PNCP e os armazena no Supabase. Quando o PNCP não disponibiliza o arquivo, a interface oferece o acesso ao sistema de compras do órgão e o envio manual do PDF ou DOCX, com limite de 20 MB. A seção Pergunte sobre o edital recebe qualquer pergunta, dúvida ou pedido de sugestão em texto livre e submete o edital e os anexos à API do Claude, que responde com citação do documento e da página de cada informação. A conversa mantém o contexto das perguntas anteriores, e a função Resumir edital gera o resumo executivo.</p>
         </section>
         <section className="msec" id="m7"><h3><span className="k">06</span>Limitações conhecidas</h3>
           <ul style={{ margin: 0, paddingLeft: 20, fontSize: 13.5, display: "grid", gap: 6 }}>
             <li>A classificação considera o objeto da contratação e, na faixa de incerteza, os itens publicados no PNCP. Um requisito presente apenas no termo de referência não é considerado até a leitura dos anexos.</li>
-            <li>PDFs digitalizados sem camada de texto não permitem busca de termos. A API do Claude realiza a leitura desses arquivos no resumo e nas perguntas.</li>
+            <li>PDFs digitalizados sem camada de texto não exibem as marcações de termos. A API do Claude realiza a leitura desses arquivos no resumo e nas perguntas.</li>
             <li>Os dados têm origem no PNCP. Prazos e valores podem ser alterados pelo órgão após a coleta.</li>
             <li>O painel é público, sem autenticação, por decisão da SisnacMed.</li></ul>
         </section>

@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { PdfViewer, type PdfViewerHandle, type SearchHit } from "@/components/pdf-viewer";
+import { FormEvent, KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PdfViewer, type PdfViewerHandle } from "@/components/pdf-viewer";
 import { Err, REASONS, ST, ST_KEYS, brl, catOf, cv, days, fmtTs, setTriage, useRadar } from "@/lib/client/radar";
 
 type Source = Record<string, any>;
@@ -13,6 +13,8 @@ type Doc = { id: string; documento_nome: string; paginas: number | null; has_fil
 type View = { key: string; name: string; meta: string; src: string; download: string; fallback: string | null };
 type Payload = { opportunity: Opportunity; documents: Doc[]; vocabulary?: Array<{ termo: string; grupo: string }> };
 type Citation = { document?: string; page?: number | null; endPage?: number | null; excerpt?: string };
+/** Uma troca da conversa sobre o edital: pergunta do usuário e resposta do Claude. */
+type Turn = { question: string; label: string; answer: string; citations: Citation[]; pending?: boolean; failed?: boolean };
 type PncpFile = { seq: number; name: string; type: string | null; publishedAt: string | null };
 
 const DEST: Record<string, string> = { nova: "Fica na coluna Novas da Triagem", em_analise: "Vai para a coluna Em análise", aprovada: "Vai para a coluna Aprovadas", descartada: "Vai para a coluna Descartadas" };
@@ -37,8 +39,8 @@ export default function EditalPage() {
   const [error, setError] = useState(""); const [loading, setLoading] = useState(true); const [rev, setRev] = useState(0);
   const [files, setFiles] = useState<PncpFile[] | null>(null); const [filesError, setFilesError] = useState(""); const [active, setActive] = useState<string | null>(null);
   const [busy, setBusy] = useState(""); const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null); const [moved, setMoved] = useState(false);
-  const [q, setQ] = useState(""); const [hits, setHits] = useState<SearchHit[] | null>(null); const [searched, setSearched] = useState("");
-  const [answer, setAnswer] = useState(""); const [asked, setAsked] = useState(""); const [citations, setCitations] = useState<Citation[]>([]);
+  const [q, setQ] = useState(""); const [turns, setTurns] = useState<Turn[]>([]);
+  const chatEnd = useRef<HTMLDivElement>(null);
   const [direct, setDirect] = useState<string | null>(null);
   const [counter, setCounter] = useState<((term: string) => number) | null>(null);
   const viewer = useRef<PdfViewerHandle>(null);
@@ -91,7 +93,7 @@ export default function EditalPage() {
       const done = await fetch(`/api/opportunities/${encodeURIComponent(id)}/upload/complete`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: p.path, name: picked.name }) });
       const d = await done.json(); if (!done.ok || d.error) throw new Error(d.error || `Falha HTTP ${done.status}`);
       await load(true); setActive(`doc:${d.id}`); setCounter(null);
-      setNotice({ ok: true, text: `Edital guardado no Radar: ${d.pages || "?"} páginas lidas. Já pode buscar termos, resumir e perguntar.` });
+      setNotice({ ok: true, text: `Edital guardado no Radar: ${d.pages || "?"} páginas lidas. Já pode fazer perguntas sobre ele.` });
       mirror.current?.scrollIntoView({ block: "start" });
     } catch (e) { setNotice({ ok: false, text: e instanceof Error ? e.message : "Não foi possível enviar o arquivo." }); } finally { setBusy(""); }
   }
@@ -103,13 +105,27 @@ export default function EditalPage() {
     try { const saved = await setTriage(o.id, s, motivo); setPayload((cur) => cur && { ...cur, opportunity: { ...cur.opportunity, ...saved } }); patchRow(o.id, saved); setMoved(true); }
     catch (e) { setNotice({ ok: false, text: e instanceof Error ? e.message : "Não foi possível salvar o status." }); } finally { setBusy(""); }
   }
-  function search(e: FormEvent) {
-    e.preventDefault(); const term = q.trim(); if (term.length < 2) return;
-    const result = viewer.current?.search(term) ?? null; setSearched(term); setHits(result);
-    if (result?.length) viewer.current?.jumpTo({ page: result[0].page, text: result[0].text });
-  }
+  /** Leva o documento aberto à primeira ocorrência de um termo (chips de termos da Evidência). */
+  function goToTerm(term: string) { const r = viewer.current?.search(term) ?? null; if (r?.length) viewer.current?.jumpTo({ page: r[0].page, text: r[0].text }); }
+  useEffect(() => { chatEnd.current?.scrollIntoView({ block: "nearest" }); }, [turns]);
   async function readAttachments(): Promise<boolean> { setBusy("docs"); setNotice(null); try { const r = await fetch(`/api/opportunities/${encodeURIComponent(id)}/documents`, { method: "POST" }); const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`); setNotice({ ok: true, text: `Leitura concluída: ${b.processed ?? 0} anexos processados, ${b.pages ?? 0} páginas.` }); await load(true); return true; } catch (e) { setNotice({ ok: false, text: e instanceof Error ? e.message : "Não foi possível ler os anexos." }); return false; } finally { setBusy(""); } }
-  async function ask(mode: "pergunta" | "resumo" = "pergunta") { if (!payload?.documents.length && !(await readAttachments())) return; setBusy(mode === "resumo" ? "sum" : "ask"); setAnswer(""); setCitations([]); setAsked(mode === "resumo" ? "Resumo do edital" : q.trim()); setNotice(null); try { const r = await fetch(`/api/opportunities/${encodeURIComponent(id)}/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: q, mode }) }); const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`); const omitted = Array.isArray(b.omitted) && b.omitted.length ? `\n\nFicaram de fora desta leitura: ${b.omitted.join("; ")}.` : ""; setAnswer((typeof b.answer === "string" ? b.answer : "") + omitted); setCitations(Array.isArray(b.citations) ? b.citations : []); } catch (e) { setNotice({ ok: false, text: e instanceof Error ? e.message : "Não foi possível consultar os anexos." }); } finally { setBusy(""); } }
+  async function ask(mode: "pergunta" | "resumo" = "pergunta") {
+    const question = mode === "resumo" ? "Faça um resumo executivo do edital." : q.trim();
+    if (mode === "pergunta" && question.length < 3) return;
+    if (!payload?.documents.length && !(await readAttachments())) return;
+    const history = turns.filter((t) => !t.pending && !t.failed && t.answer).slice(-6).map((t) => ({ question: t.question, answer: t.answer }));
+    setBusy(mode === "resumo" ? "sum" : "ask"); setNotice(null); if (mode === "pergunta") setQ("");
+    setTurns((cur) => [...cur, { question, label: mode === "resumo" ? "Resumo do edital" : question, answer: "", citations: [], pending: true }]);
+    const finish = (patch: Partial<Turn>) => setTurns((cur) => cur.map((t, i) => i === cur.length - 1 ? { ...t, ...patch, pending: false } : t));
+    try {
+      const r = await fetch(`/api/opportunities/${encodeURIComponent(id)}/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question, mode, history }) });
+      const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`);
+      const omitted = Array.isArray(b.omitted) && b.omitted.length ? `\n\nFicaram de fora desta leitura: ${b.omitted.join("; ")}.` : "";
+      finish({ answer: (typeof b.answer === "string" ? b.answer : "") + omitted, citations: Array.isArray(b.citations) ? b.citations : [] });
+    } catch (e) { finish({ failed: true, answer: e instanceof Error ? e.message : "Não foi possível consultar o edital." }); } finally { setBusy(""); }
+  }
+  function submit(e: FormEvent) { e.preventDefault(); void ask(); }
+  function onKey(e: KeyboardEvent<HTMLTextAreaElement>) { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!busy) void ask(); } }
 
   if (error) return <section className="page"><div><Link href="/oportunidades" className="back">&larr; Voltar às oportunidades</Link></div><Err message={error} onRetry={() => setRev((n) => n + 1)}/></section>;
   if (!o) return <section className="page"><div><Link href="/oportunidades" className="back">&larr; Voltar às oportunidades</Link></div><div className="card loading">{loading ? "Carregando o edital…" : "Edital indisponível."}</div></section>;
@@ -162,21 +178,25 @@ export default function EditalPage() {
           {terms.length > 0 && <div className="acc">{acc ? <Ring v={ringV}/> : <Ring v={0}/>}<div className="kw">{terms.map((k) => { const n = acc?.find((x) => x.k === k)?.n ?? null; const pct = n == null ? 0 : n > 0 ? 100 : 0;
             return <div key={k} className={`kwr ${pct ? "" : "zero"}`}><span className="nm" title={k}>{k}</span><span className="pc">{n == null ? "…" : `${pct}%`}</span><div className="tr"><span style={{ width: `${pct}%` }}/></div><span className="oc">{n == null ? "aguardando o documento" : n ? `${n}× no documento aberto` : "não aparece no documento aberto"}</span></div>; })}</div></div>}
           {terms.length > 0 && <p className="accnote">{acc ? `${found} de ${acc.length} palavras-chave aparecem no documento aberto.` : "A conferência começa quando o documento terminar de carregar."} A aderência de {o.aderencia_percentual}% vem do texto do objeto no PNCP.</p>}
-          {extra && extra.length > 0 && <div className="kw-more"><small>Outros termos do Mapa de termos neste documento</small><div>{extra.slice(0, 16).map((x) => <button key={x.k} type="button" className="pchip" onClick={() => { const r = viewer.current?.search(x.k) ?? null; setSearched(x.k); setHits(r); if (r?.length) viewer.current?.jumpTo({ page: r[0].page, text: r[0].text }); }}>{x.k} · {x.n}×</button>)}{extra.length > 16 && <span className="pchip">+{extra.length - 16}</span>}</div></div>}
+          {extra && extra.length > 0 && <div className="kw-more"><small>Outros termos do Mapa de termos neste documento</small><div>{extra.slice(0, 16).map((x) => <button key={x.k} type="button" className="pchip" onClick={() => goToTerm(x.k)}>{x.k} · {x.n}×</button>)}{extra.length > 16 && <span className="pchip">+{extra.length - 16}</span>}</div></div>}
         </div>
       </div>
-      <aside className="card ask" aria-label="Busca de termos no edital">
-        <div className="card-h"><div><h2>Busca de termos no edital</h2><small>Digite um termo. A resposta mostra onde aquilo aparece no documento.</small></div></div>
-        <form className="askf" onSubmit={search}><input className="input" placeholder="Ex.: prazo de entrega, garantia, amostra" aria-label="Termo para buscar no edital" value={q} onChange={(e) => setQ(e.target.value)}/><button className="btn primary" type="submit" disabled={q.trim().length < 2}>Buscar</button></form>
+      <aside className="card ask" aria-label="Pergunte sobre o edital">
+        <div className="card-h"><div><h2>Pergunte sobre o edital</h2><small>Tire dúvidas, faça perguntas ou peça sugestões. A API do Claude lê o edital e os anexos e responde citando o documento e a página.</small></div></div>
         <div className="chat" aria-live="polite">
-          {hits === null && searched && <div className="msg a">O documento ainda não terminou de carregar. Tente de novo em instantes.</div>}
-          {hits && <><div className="msg q">{searched}</div><div className="msg a">{hits.length ? <>{hits.length >= 200 ? "200+" : hits.length} {hits.length === 1 ? "ocorrência" : "ocorrências"} no documento aberto. Clique para ir ao trecho.</> : "Não encontrei esse termo no documento aberto. Tente outra palavra ou abra outro arquivo."}
-            {hits.slice(0, 30).map((h, i) => <button key={i} className="src" type="button" onClick={() => viewer.current?.jumpTo({ page: h.page, text: h.text })}><span className="path">{file?.name ?? "Edital"} › página {h.page}</span>“{h.snippet}”</button>)}</div></>}
-          {answer && <>{asked && <div className="msg q">{asked}</div>}<div className="msg a"><div style={{ whiteSpace: "pre-wrap" }}>{answer}</div>{citations.length > 0 && <div className="accnote" style={{ margin: "8px 0 4px" }}>Fontes citadas pela API do Claude. Clique para ir ao trecho.</div>}{citations.map((ct, i) => <button key={i} className="src" type="button" onClick={() => viewer.current?.jumpTo({ page: ct.page ?? null, text: ct.excerpt ?? null })}><span className="path">{ct.document || "Documento"}{ct.page != null ? ` › página ${ct.page}${ct.endPage ? `–${ct.endPage}` : ""}` : ""}</span>“{ct.excerpt || "Trecho não retornado"}”</button>)}</div></>}
+          {!turns.length && <div className="msg a">{payload?.documents.length ? `${payload.documents.length} ${payload.documents.length === 1 ? "documento lido" : "documentos lidos"}. Escreva sua pergunta abaixo.` : "Na primeira pergunta, o Radar lê o edital e os anexos do PNCP. Isso pode levar de 1 a 2 minutos; as perguntas seguintes são mais rápidas."}</div>}
+          {turns.map((t, i) => <div key={i} className="turn">
+            <div className="msg q">{t.label}</div>
+            {t.pending ? <div className="msg a wait">{busy === "docs" ? "Lendo o edital e os anexos…" : "O Claude está lendo o edital para responder…"}</div>
+              : <div className={`msg a${t.failed ? " fail" : ""}`}><div style={{ whiteSpace: "pre-wrap" }}>{t.answer}</div>{t.citations.length > 0 && <div className="accnote" style={{ margin: "8px 0 4px" }}>Trechos do edital usados na resposta. Clique para ir ao trecho.</div>}{t.citations.map((ct, j) => <button key={j} className="src" type="button" onClick={() => viewer.current?.jumpTo({ page: ct.page ?? null, text: ct.excerpt ?? null })}><span className="path">{ct.document || "Documento"}{ct.page != null ? ` › página ${ct.page}${ct.endPage ? `–${ct.endPage}` : ""}` : ""}</span>“{ct.excerpt || "Trecho não retornado"}”</button>)}</div>}
+          </div>)}
+          <div ref={chatEnd}/>
         </div>
-        <div className="parts-h">Perguntar aos anexos com IA</div>
-        <div className="ask-ai"><p className="accnote" style={{ margin: "6px 0 10px" }}>A API do Claude lê os anexos do PNCP, resume o edital e responde citando documento e página. Use o campo acima para escrever a pergunta. {payload?.documents.length ? `${payload.documents.length} anexo(s) lido(s).` : "Na primeira pergunta ou resumo, os anexos são lidos automaticamente (pode levar 1 a 2 minutos)."}</p>
-          <div className="head-actions"><button className="btn small" type="button" disabled={Boolean(busy)} onClick={() => void readAttachments()}>{busy === "docs" ? "Lendo os anexos…" : "Ler anexos"}</button><button className="btn small" type="button" disabled={Boolean(busy)} onClick={() => void ask("resumo")}>{busy === "sum" ? "Resumindo…" : "Resumir edital"}</button><button className="btn small" type="button" disabled={Boolean(busy) || q.trim().length < 3} onClick={() => void ask()}>{busy === "ask" ? "Consultando…" : "Perguntar com IA"}</button></div></div>
+        <form className="askf ask-box" onSubmit={submit}>
+          <textarea className="input" rows={3} placeholder="Ex.: Quais documentos de habilitação são exigidos? Vale a pena participar? Que riscos devo observar na proposta?" aria-label="Pergunta sobre o edital" value={q} maxLength={2000} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey}/>
+          <div className="ask-row"><small>Enter envia · Shift+Enter quebra a linha</small><button className="btn primary" type="submit" disabled={Boolean(busy) || q.trim().length < 3}>{busy === "ask" ? "Consultando…" : "Perguntar"}</button></div>
+        </form>
+        <div className="ask-ai"><div className="head-actions"><button className="btn small" type="button" disabled={Boolean(busy)} onClick={() => void ask("resumo")}>{busy === "sum" ? "Resumindo…" : "Resumir edital"}</button><button className="btn small" type="button" disabled={Boolean(busy)} onClick={() => void readAttachments()} title="Baixa de novo os arquivos do PNCP">{busy === "docs" ? "Lendo os anexos…" : "Reler anexos do PNCP"}</button>{turns.length > 0 && <button className="btn small" type="button" disabled={Boolean(busy)} onClick={() => setTurns([])}>Nova conversa</button>}</div></div>
       </aside>
     </div>
 
