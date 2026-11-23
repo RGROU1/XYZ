@@ -10,7 +10,10 @@ type PageInfo = { n: number; ratio: number };
 
 export type SearchHit = { page: number; snippet: string; text: string };
 export type PdfViewerHandle = {
+  /** Rola até o trecho e deixa o destaque fixo até o próximo jumpTo ou clearFocus. */
   jumpTo: (target: { page?: number | null; text?: string | null }) => void;
+  /** Remove o destaque fixo do trecho citado. */
+  clearFocus: () => void;
   /** Procura o termo no texto do PDF aberto. Retorna null enquanto o documento não está pronto. */
   search: (term: string) => SearchHit[] | null;
 };
@@ -150,7 +153,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
       const found = linesFor(text);
       if (found) next.push({ kind: "evidence", page: found[0].page, key: `e${index}`, ...boxOf(found) });
     });
-    setMarks(next);
+    // Recalcular as marcações (ex.: vocabulário relido a cada minuto) preserva o destaque do trecho citado.
+    setMarks((current) => [...next, ...current.filter((mark) => mark.kind === "flash")]);
   }, [state, lines, terms, evidence, linesFor]);
 
   // DOCX: marca as palavras-chave no texto convertido e avisa a página quantas vezes cada termo aparece.
@@ -169,7 +173,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
         const key = normalize(text).replace(/\s+/g, " ").trim().slice(0, 28);
         const target = Array.from(box.querySelectorAll<HTMLElement>("p,li,td,h1,h2,h3,h4,h5,h6")).find((el) => normalize(el.textContent || "").replace(/\s+/g, " ").includes(key));
         scroller.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-        if (target && scroller.current) { scroller.current.scrollTo({ top: target.offsetTop - 40, behavior: "smooth" }); target.classList.add("dx-flash"); window.setTimeout(() => target.classList.remove("dx-flash"), 2200); }
+        if (target && scroller.current) { scroller.current.scrollTo({ top: target.offsetTop - 40, behavior: "smooth" }); box.querySelectorAll(".dx-flash").forEach((el) => el.classList.remove("dx-flash")); target.classList.add("dx-flash"); }
         return;
       }
       const holderScroller = scroller.current; if (!holderScroller) return;
@@ -181,10 +185,14 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
       const box = found ? boxOf(found) : null;
       holderScroller.scrollTo({ top: holder.offsetTop + (box ? (box.y / 100) * holder.clientHeight : 0) - 40, behavior: "smooth" });
       if (box) {
+        // Um destaque por vez: substitui o anterior e fica até o próximo clique ou nova pergunta.
         const key = `f${Date.now()}`;
-        setMarks((current) => [...current, { kind: "flash", page: targetPage, key, ...box }]);
-        window.setTimeout(() => setMarks((current) => current.filter((mark) => mark.key !== key)), 2200);
+        setMarks((current) => [...current.filter((mark) => mark.kind !== "flash"), { kind: "flash", page: targetPage, key, ...box }]);
       }
+    },
+    clearFocus() {
+      docBox.current?.querySelectorAll(".dx-flash").forEach((el) => el.classList.remove("dx-flash"));
+      setMarks((current) => current.filter((mark) => mark.kind !== "flash"));
     },
     search(term) {
       const needle = normalize(term).replace(/\s+/g, " ").trim();
