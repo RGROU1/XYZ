@@ -283,7 +283,7 @@ A contratação assume o melhor segmento, ordenado primeiro pela decisão e depo
 
 **Leitura.** O documento é exibido página a página, com marcação de todos os termos ativos do vocabulário. Essa funcionalidade não utiliza IA.
 
-**Resumo e consulta.** A seção Faça buscas no edital aceita perguntas, dúvidas e pedidos de sugestão em texto livre; a conversa envia as seis trocas anteriores para dar contexto às perguntas de acompanhamento. Essa seção e a função Resumir edital submetem até dez documentos, somando cerca de 22 MB, ao **Claude Opus 5.5** (`CLAUDE_MODEL`), com citação nativa habilitada. O modelo é instruído a extrair fatos exclusivamente dos documentos, a citar o trecho de origem, a declarar a ausência da informação quando for o caso e, em pedidos de sugestão, a separar o que é recomendação do que consta no edital. Cada citação indica documento, página e trecho. O resumo segue estrutura fixa: objeto e lotes, modalidade e sessão, prazos de entrega e vigência, habilitação técnica, amostra, garantia e assistência, valor estimado e pontos de atenção.
+**Resumo e consulta.** A seção Faça buscas no edital aceita perguntas, dúvidas e pedidos de sugestão em texto livre; a conversa envia as três trocas anteriores (só o texto) para dar contexto às perguntas de acompanhamento. Os anexos não são reenviados inteiros a cada pergunta. O texto extraído na leitura dos anexos (tabela `edital_chunks`, com a página de cada trecho) é ordenado por relevância para a pergunta (`lib/server/edital-retrieval.ts`: busca BM25 com normalização de acentos, radical do português, sinônimos de termos de licitação e peso maior para edital e termo de referência). Seguem para o **Claude Opus 5.5** (`CLAUDE_MODEL`) os trechos mais relevantes até cerca de 70 mil caracteres por pergunta e 140 mil por resumo, sempre com o preâmbulo do edital; quando o edital inteiro cabe nesse limite, ele segue completo. Cada trecho é dividido em blocos curtos com citação nativa, de modo que a citação aponta documento, página e frase. PDF digitalizado, sem texto extraível, segue como PDF (até 60 páginas), em cache de 1 hora. O modelo é instruído a extrair fatos exclusivamente dos trechos, a citar a origem, a copiar números e datas literalmente, a mostrar informações conflitantes entre documentos e a responder que a informação não foi encontrada nos trechos lidos quando for o caso. Cada resposta mostra a cobertura (quantos trechos foram lidos) e o custo estimado. Cada chamada é registrada na tabela `edital_perguntas` (modelo, tokens, custo, trechos) e o total do dia é comparado ao limite `CLAUDE_LIMITE_DIARIO_USD`. O resumo segue estrutura fixa: objeto e lotes, modalidade e sessão, prazos de entrega e vigência, habilitação técnica, amostra, garantia e assistência, valor estimado e pontos de atenção.
 
 ## 9. Modelo de dados
 
@@ -368,7 +368,9 @@ Modelo comentado em [.env.example](.env.example). Alterações em variáveis exi
 | `RADAR_MAX_LOTES` | `40` | Limite de lotes por coleta |
 | `RADAR_BASE_URL` | domínio de produção da Vercel | Endereço para encadeamento de lotes fora da Vercel |
 | `RADAR_TRIAGEM_IA`, `RADAR_TRIAGEM_MODEL` | ativa, `claude-haiku-5-5` | Triagem complementar do motor de regras |
-| `CLAUDE_MODEL` | `claude-opus-5-5` | Modelo da análise documental |
+| `CLAUDE_MODEL` | `claude-opus-5-5` | Modelo da análise documental (`claude-sonnet-5-5` custa a metade) |
+| `CLAUDE_LIMITE_DIARIO_USD` | `10` | Gasto máximo por dia com perguntas e resumos de edital; `0` desliga o limite |
+| `CLAUDE_MAX_CHARS_PERGUNTA`, `CLAUDE_MAX_CHARS_RESUMO` | `70000`, `140000` | Texto do edital enviado por pergunta e por resumo |
 | `VOYAGE_API_KEY`, `OPENAI_API_KEY`, `EMBEDDINGS_PROVIDER`, `EMBEDDINGS_MODEL` | — | Provedor de vetores (modo `embeddings`) |
 | `RADAR_COS_PISO`, `RADAR_COS_TETO` | `0.30`, `0.75` | Normalização do cosseno |
 
