@@ -1,0 +1,271 @@
+{
+ "descricao": "Conjunto de referência: as 38 licitações que estavam na base em 25/11/2026, gravadas pelo motor de uma etapa. Rótulo dado por leitura humana contra a base de contexto por segmento (catálogo da SisnacMed). relevante = compra produto do catálogo; duvidoso = pode comprar, depende dos itens; irrelevante = não compra. Rótulos a validar pela equipe comercial.",
+ "editais": [
+  {
+   "id": "20622890000180-1-000119/2026",
+   "objeto": "Aquisição por registro de preço de nutrição parenteral completa pronta para uso do Hospital Municipal de Governador Valadares",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Compra da própria nutrição parenteral pronta; a SisnacMed vende bolsas e conectores para manipulação.",
+   "precisa_itens": false
+  },
+  {
+   "id": "45751435000106-1-000435/2026",
+   "objeto": "AQUISIÇÃO DE EQUIPAMENTOS HOSPITALARES",
+   "rotulo": "relevante",
+   "motivo_rotulo": "Itens incluem venoscópio portátil (localizador de veias), produto do catálogo de enfermagem.",
+   "precisa_itens": true
+  },
+  {
+   "id": "08162687000173-1-000208/2026",
+   "objeto": "Contratação de empresa especializada para prestação de serviços de Coleta, transporte, tratamento por autoclavagem, incineração, oxirredução ou outra tecnologia devidamente licenciada e destinação final dos resíduos hospitalares – Bombona 200L, capacidade 25kg conforme a natureza e a classificação dos resíduos, e destinação final ambientalmente adequada dos resíduos de serviços de saúde (RSS), abrangendo os resíduos dos Grupos A, B e E, gerados nas Unidades Básicas de Saúde e no Hospital Municipal de Goianinha/RN.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Serviço terceirizado de coleta e destinação de RSS (armadilha do segmento).",
+   "precisa_itens": false
+  },
+  {
+   "id": "78680337000770-1-000462/2026",
+   "objeto": "Aquisição de formulação de nutrição parenteral manipulada para atender a demanda do Serviço de Farmácia do Hospital Universitário do Oeste do Paraná - HUOP. (L1):Nutrição Parenteral Manipulada - 1 a 300mL - NEO/PED, Nutrição Parenteral Manipulada - Acima de 1200mL - NEO/PED, Emulsão Lipídica 20 (SMOF) - Aditivo para NPT NEO/PED e L-alanil Glutamina (200 mg/mL) - Aditivo para NPT NEO/PED,(L2):Nutrição Parenteral Manipulada - 300,1 a 1200mL - NEO/PED",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Compra da nutrição parenteral já manipulada por terceiros.",
+   "precisa_itens": false
+  },
+  {
+   "id": "05816630000152-1-008561/2026",
+   "objeto": "BOLSA para nutricao parenteral industrializada sistema fechado via periférica 610kcal a 1000kcal",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Nutrição parenteral industrializada (produto pronto com calorias), não bolsa vazia para manipulação.",
+   "precisa_itens": false
+  },
+  {
+   "id": "15126437000305-1-004504/2026",
+   "objeto": "CONTRATAÇÃO DE SERVIÇO CONTINUADO DE MANIPULAÇÃO DE NUTRIÇÃO PARENTERAL DE USO NEONATAL E PEDIÁTRICO para atendimento das necessidades assistenciais dos Hospitais Universitários da UNIRIO (Servidores do Estado e Gaffrée e Guinle)",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Serviço de manipulação, não compra de insumo.",
+   "precisa_itens": false
+  },
+  {
+   "id": "12600146000157-1-000077/2026",
+   "objeto": "CONTRATAÇÃO DE EMPRESA ESPECIALIZADA EM COLETA E TRATAMENTO DE LIXO HOSPITALAR PARA ATENDER A DEMANDA DA FUNDAÇÃO SERVIÇOS DE SAÚDE DE NOVA ANDRADINA-FUNSAU/NA",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Serviço terceirizado de coleta de RSS (armadilha).",
+   "precisa_itens": false
+  },
+  {
+   "id": "15126437000305-1-004798/2026",
+   "objeto": "Aquisição de freezer vertical destinado ao acondicionamento temporário de resíduos de serviços de saúde do Grupo A — especificamente hemocomponentes, hemoderivados e peças anatômicas, a fim de atender às necessidades do Hospital Universitário da Universidade Federal de Catalão.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Freezer de armazenagem, não equipamento de tratamento de RSS.",
+   "precisa_itens": false
+  },
+  {
+   "id": "20622890000180-1-000120/2026",
+   "objeto": "Aquisição por registro de preço de nutrição parenteral completa pronta para uso do Hospital Municipal de Governador Valadares conforme edital",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Nutrição parenteral pronta.",
+   "precisa_itens": false
+  },
+  {
+   "id": "46374500000194-1-009650/2026",
+   "objeto": "AQUISIÇÃO CARRO MEDICAÇÃO BEIRA LEITO",
+   "rotulo": "duvidoso",
+   "motivo_rotulo": "Carro de medicação beira-leito: só interessa se tiver gavetas com controle de acesso (dispensário).",
+   "precisa_itens": false
+  },
+  {
+   "id": "78680337000770-1-000461/2026",
+   "objeto": "Aquisição de formulação de nutrição parenteral manipulada para atender a demanda do Serviço de Farmácia do Hospital Universitário do Oeste do Paraná - HUOP.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Nutrição parenteral já manipulada.",
+   "precisa_itens": false
+  },
+  {
+   "id": "78640489000153-1-001156/2026",
+   "objeto": "Fornecimento parcelado de materiais médicos hospitalares, para atender o Hospital Universitário de Londrina, tais como a- Bolsa de transferência para hemocomponente, b- Bolsa pediátrica para estoma intestinal, c- Botton - tubo para gastrostomia, d- Equipo para administração de dieta enteral, e- Filme papel para vídeo UPP, f- Kit completo para gastrostomia por via endoscópica, g- Kit para drenagem mediastinal e torácica, h- Pasta protetora para estomias, i- Sonda para nutrição enteral j- Perfluorocarbono, k- Óleo de silicone viscosidade - 1000 cst, l- Óleo de silicone viscosidade - 5000 cst.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Material médico-hospitalar genérico; bolsa de hemocomponente não é do catálogo.",
+   "precisa_itens": false
+  },
+  {
+   "id": "00394452000103-1-021125/2026",
+   "objeto": "Aquisição de EQUIPOS, EXTENSORES, ADAPTADORES, CONECTORES E FRASCOS, INCLUINDO COMODATO DE EQUIPAMENTOS Edital alterado após pedidos de esclarecimentos",
+   "rotulo": "duvidoso",
+   "motivo_rotulo": "Conectores com comodato de equipamentos: pode haver conector de sistema fechado.",
+   "precisa_itens": false
+  },
+  {
+   "id": "13937032000160-1-003084/2026",
+   "objeto": "Aquisição de material de consumo médico-hospitalar e de insumos de radiodiagnóstico por imagem - Ribbom, Embalagem (Família 66.40) / CHVC",
+   "rotulo": "duvidoso",
+   "motivo_rotulo": "Ribbon e embalagem: só interessa se for para unitarização.",
+   "precisa_itens": false
+  },
+  {
+   "id": "46374500000194-1-009534/2026",
+   "objeto": "Aquisição de Nutrição Parenteral Industrializada",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Nutrição parenteral pronta.",
+   "precisa_itens": false
+  },
+  {
+   "id": "92787118000120-1-001078/2026",
+   "objeto": "O presente Pregão Eletrônico tem por objeto Material Médico Hospitalar (CÂNULAS, EQUIPOS E DIVERSOS), pelo Sistema de Registro de Preços, pelo período de 12 (doze) meses.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Material médico-hospitalar genérico.",
+   "precisa_itens": false
+  },
+  {
+   "id": "46374500000194-1-009540/2026",
+   "objeto": "Aquisição de insumos e materiais de enfermagem para atendimento de demandas judiciais",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Insumos de enfermagem genéricos.",
+   "precisa_itens": false
+  },
+  {
+   "id": "27080605000196-1-001507/2026",
+   "objeto": "EQUIPO MACROGOTAS",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Equipo comum gravitacional.",
+   "precisa_itens": false
+  },
+  {
+   "id": "01602022000194-1-000432/2026",
+   "objeto": "MATERIAL PERMANENTE Aquisição de câmara conservadora de medicamentos e de armários para a Farmácia Pública Municipal.",
+   "rotulo": "duvidoso",
+   "motivo_rotulo": "Câmara conservadora e armários de farmácia: só interessa se forem inteligentes/com controle de acesso.",
+   "precisa_itens": false
+  },
+  {
+   "id": "48664304000180-1-000278/2026",
+   "objeto": "AQUISICAO DE INSUMOS E MATERIAIS DE ENFERMAGEM PARA ATENDIMENTO CONTINUO DAS NECESSIDADES DO AMBULATORIO CENTRAL CENTRO ODONTOLOGICO E DAS UNIDADES BASICAS DE SAUDE.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Insumos de enfermagem genéricos.",
+   "precisa_itens": false
+  },
+  {
+   "id": "19061464000136-1-000016/2026",
+   "objeto": "Contratação de empresa especializada para o fornecimento, sob demanda, de MATERIAIS DE COPA, COZINHA, ACONDICIONAMENTO E EMBALAGENS destinados ao preparo, manipulação, acondicionamento, armazenamento e distribuição de alimentos destinados ao atendimento das necessidades da Fundação de Ensino Técnico Intensivo \"Dr. Renê Barsam\" – FETI",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Copa e cozinha de instituição de ensino.",
+   "precisa_itens": false
+  },
+  {
+   "id": "03277610000125-1-000611/2026",
+   "objeto": "Item 1: Material Especial Cardiovascular. Aplicação: P/ Punção Vascular Guiada Por Ultrassom. Componente: 1 Agulha 21 G, Anguladores, Introdutor. Item 2: Fixador P/ Dispositivo Médico. Aplicação: P/ Cateter Central / PICC - Uso S/ Sutura.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Kit de punção por ultrassom e fixador de PICC, não localizador de veias.",
+   "precisa_itens": false
+  },
+  {
+   "id": "05816630000152-1-008681/2026",
+   "objeto": "EQUIPO DE BOMBA PARENTERAL",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Equipo de bomba de infusão (fora do catálogo).",
+   "precisa_itens": false
+  },
+  {
+   "id": "92963560000160-1-001511/2026",
+   "objeto": "Aquisição de equipamento para conexão estéril de bolsas de sangue, para a Administração Pública Municipal.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Equipamento de hemoterapia.",
+   "precisa_itens": false
+  },
+  {
+   "id": "92787118000120-1-001080/2026",
+   "objeto": "O presente Pregão Eletrônico tem por objeto Medicamentos Padronizados (clorhexidine), com comodato de Dispensadores, pelo Sistema de Registro de Preços.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Medicamento com dispensador de clorexidina, não dispensário eletrônico.",
+   "precisa_itens": false
+  },
+  {
+   "id": "14491945000168-1-000021/2026",
+   "objeto": "Aquisição de 01 uma impressora térmica para impressão de etiquetas, acompanhada dos respectivos materiais de consumo, compreendendo 50 cinquenta rolos de ribbon e 75 setenta e cinco rolos de etiquetas autoadesivas, destinados à identificação de tubos, coletores e amostras biológicas encaminhadas ao Laboratório Central de Saúde Pública.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Ribbon e etiqueta de laboratório (armadilha de insumos).",
+   "precisa_itens": false
+  },
+  {
+   "id": "25053117000164-1-000154/2026",
+   "objeto": "Aquisição de NUTRIÇÕES PARENTERAIS E COMPLEMENTOS INDUSTRIALIZADOS - 2025-2026.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Nutrição parenteral pronta.",
+   "precisa_itens": false
+  },
+  {
+   "id": "14706049000179-1-000046/2026",
+   "objeto": "FUTURA E EVENTUAL AQUISIÇÃO DE DIETAS ENTERAIS, NUTRIÇÃO PARENTERAL, SUPLEMENTOS NUTRICIONAIS, MÓDULOS NUTRICIONAIS E INSUMOS CORRELATOS À TERAPIA NUTRICIONAL, PARA ATENDER ÀS NECESSIDADES DO SERVIÇO DE NUTRIÇÃO E DIETÉTICA DA FUNDAÇÃO HOSPITALAR DE JANAÚBA/MG.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Compra de dietas e nutrição prontas.",
+   "precisa_itens": false
+  },
+  {
+   "id": "46634432000155-1-000454/2026",
+   "objeto": "AQUISIÇAO DE EQUIPAMENTOS E UTENSÍLIOS PARA O SETOR DE NUTRIÇÃO E DIETÉTICA",
+   "rotulo": "duvidoso",
+   "motivo_rotulo": "Equipamentos do setor de nutrição e dietética: pode incluir carro térmico de distribuição.",
+   "precisa_itens": false
+  },
+  {
+   "id": "27165554000103-1-000579/2026",
+   "objeto": "Registro de preços para aquisição de material médico hospitalar. Informamos que a proposta deverá contemplar as especificações técnicas contidas no Termo de Referência.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Material médico-hospitalar genérico.",
+   "precisa_itens": false
+  },
+  {
+   "id": "10572022000180-1-000722/2026",
+   "objeto": "Formação de Registro de Preços Unificada para o fornecimento eventual de Dispositivos Médicos do tipo MMH - Equipos, com cessão gratuita, em regime de comodato, visando atender as necessidades dos hospitais e estabelecimentos vinculados à Secretaria Estadual de Saúde de Pernambuco.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Equipos genéricos (MMH).",
+   "precisa_itens": false
+  },
+  {
+   "id": "12850235000151-1-000032/2026",
+   "objeto": "AQUISIÇÃO DE MATERIAIS DE COPA E COZINHA DESTINADO PARA ATENDER AS NECESSIDADES DO CEO REGIONAL E DA POLICLINICA, JUNTO AO CONSÓRCIO PÚBLICO DE SAÚDE.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Copa e cozinha de policlínica, sem distribuição a pacientes.",
+   "precisa_itens": false
+  },
+  {
+   "id": "88830609000139-1-000651/2026",
+   "objeto": "Fornecimento de materiais para copa e cozinha – Processo 2.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Copa e cozinha genérica.",
+   "precisa_itens": false
+  },
+  {
+   "id": "75904524000106-1-000434/2026",
+   "objeto": "AQUISIÇÃO DE MATERIAS DE COPA, COZINHA, CAMA, MESA E BANHO PARA ATENDER ÀS ATIVIDADES E PROGRAMAS DAS SECRETARIAS MUNICIPAIS - SEADM",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Copa e cozinha de secretarias.",
+   "precisa_itens": false
+  },
+  {
+   "id": "77774859000182-1-000169/2026",
+   "objeto": "O objeto desta licitação consiste na aquisição de diversos utensílios destinados às cozinhas e refeitórios das Instituições de Ensino atendidas pela Secretaria de Educação.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Utensílios de cozinha escolar.",
+   "precisa_itens": false
+  },
+  {
+   "id": "18338178000102-1-000300/2026",
+   "objeto": "SRP- Aquisição de insumos padronizados da categoria Equipos, Seringas, Extensores e Conexões- SS.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Equipos e seringas comuns.",
+   "precisa_itens": false
+  },
+  {
+   "id": "51885242000140-1-000864/2026",
+   "objeto": "Aquisição de equipamentos de cozinha - PE 256/2026 / COMPRAS Nº 734/2026.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Equipamentos de cozinha genéricos.",
+   "precisa_itens": false
+  },
+  {
+   "id": "13128780004431-1-000095/2026",
+   "objeto": "AQUISIÇÃO DE UTENSÍLIOS DE COZINHA, REFEITÓRIO E UTILIDADES DOMÉSTICAS, DESTINADOS AO ATENDIMENTO DAS DEMANDAS DA SECRETARIA MUNICIPAL DA FAMÍLIA E DA ASSISTÊNCIA SOCIAL – SEMFAS.",
+   "rotulo": "irrelevante",
+   "motivo_rotulo": "Utensílios domésticos de assistência social.",
+   "precisa_itens": false
+  }
+ ]
+}
