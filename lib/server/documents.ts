@@ -125,6 +125,7 @@ export async function processOpportunityDocuments(licitacaoId: string) {
   const fullTexts: string[] = [];
   const newEvidence: Array<Record<string, string | number>> = [];
   const newTerms = new Set<string>();
+  const failures: string[] = [];
   const pdfItems = attachments.slice(0, MAX_DOCUMENTS);
   for (let index = 0; index < pdfItems.length; index += 1) {
     const item = pdfItems[index];
@@ -134,14 +135,7 @@ export async function processOpportunityDocuments(licitacaoId: string) {
       skipped += 1;
       continue;
     }
-    const descriptor = `${itemName(item, index)} ${String(item.tipoDocumentoNome || item.mimeType || item.tipoDocumento || "")}`.toLowerCase();
-    const looksPdf = /\.pdf(?:$|[?#])/i.test(sourceUrl.pathname + sourceUrl.search) || /pdf/i.test(descriptor);
-    const looksDocx = /\.docx(?:$|[?#])/i.test(sourceUrl.pathname + sourceUrl.search) || /docx|wordprocessingml/i.test(descriptor);
-    if (!looksPdf && !looksDocx) {
-      skipped += 1;
-      await db.from("edital_documentos").upsert({ licitacao_id: licitacaoId, documento_nome: name, url_origem: sourceUrl.toString(), status_processamento: "ignorado", mensagem_erro: "Formato não suportado; são processados PDF e DOCX." }, { onConflict: "licitacao_id,url_origem" });
-      continue;
-    }
+    // O formato é decidido pelo conteúdo baixado, não pelo nome: o PNCP publica muitos editais sem extensão.
     const { data: previous } = await db.from("edital_documentos").select("id,status_processamento").eq("licitacao_id", licitacaoId).eq("url_origem", sourceUrl.toString()).maybeSingle();
     if (previous?.status_processamento === "concluido") {
       skipped += 1;
@@ -156,9 +150,15 @@ export async function processOpportunityDocuments(licitacaoId: string) {
       if (contentLength > MAX_BYTES) throw new Error("Arquivo excede o limite de 20 MiB.");
       const buffer = Buffer.from(await fileResponse.arrayBuffer());
       if (buffer.byteLength > MAX_BYTES) throw new Error("Arquivo excede o limite de 20 MiB.");
-      const isPdf = buffer.length >= 5 && buffer.subarray(0, 4).toString("ascii") === "%PDF";
-      const isDocx = buffer.length >= 4 && buffer.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
-      if ((!looksPdf || !isPdf) && (!looksDocx || !isDocx)) throw new Error("O conteúdo baixado não corresponde a um PDF ou DOCX válido.");
+      const isPdf = buffer.length >= 5 && buffer.subarray(0, 1024).toString("latin1").includes("%PDF");
+      const isZip = buffer.length >= 4 && buffer.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+      const isDocx = isZip && buffer.includes(Buffer.from("word/document.xml"));
+      if (!isPdf && !isDocx) {
+        skipped += 1;
+        const reason = isZip ? "Arquivo compactado (.zip): baixe, descompacte e envie o PDF do edital pelo Radar." : "Formato não suportado; são processados PDF e DOCX.";
+        await db.from("edital_documentos").update({ status_processamento: "ignorado", mensagem_erro: reason }).eq("id", documentRow.id);
+        continue;
+      }
       const sha = createHash("sha256").update(buffer).digest("hex");
       const isPdfFile = isPdf;
       const mimeType = isPdfFile ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -189,14 +189,16 @@ export async function processOpportunityDocuments(licitacaoId: string) {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Falha desconhecida ao processar o documento.";
       await db.from("edital_documentos").update({ status_processamento: "erro", mensagem_erro: message.slice(0, 500) }).eq("id", documentRow.id);
-      throw new Error(`${name}: ${message}`);
+      // Um anexo com problema não impede a leitura dos demais.
+      failures.push(`${name}: ${message}`);
     }
   }
+  if (!processed && failures.length) throw new Error(failures.join(" | ").slice(0, 600));
 
   if (processed) {
     await mergeEvidence(licitacaoId, opportunity, fullTexts, terms ?? [], segments, newEvidence, newTerms);
   }
-  return { found: attachments.length, processed, skipped: skipped + Math.max(0, attachments.length - MAX_DOCUMENTS), pages: pageTotal };
+  return { found: attachments.length, processed, skipped: skipped + Math.max(0, attachments.length - MAX_DOCUMENTS), pages: pageTotal, failures };
 }
 
 type Term = { termo: string; peso?: number | null; grupo_vocabulario_id: string; ativo?: boolean | null; tipo?: string | null };

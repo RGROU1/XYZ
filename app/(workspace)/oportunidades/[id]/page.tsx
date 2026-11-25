@@ -14,7 +14,7 @@ type View = { key: string; name: string; meta: string; src: string; download: st
 type Payload = { opportunity: Opportunity; documents: Doc[]; vocabulary?: Array<{ termo: string; grupo: string }> };
 type Citation = { document?: string; page?: number | null; endPage?: number | null; excerpt?: string };
 /** Uma troca da conversa sobre o edital: pergunta do usuário e resposta do Claude. */
-type Turn = { question: string; label: string; answer: string; citations: Citation[]; pending?: boolean; failed?: boolean };
+type Turn = { question: string; label: string; answer: string; citations: Citation[]; meta?: string; pending?: boolean; failed?: boolean };
 type PncpFile = { seq: number; name: string; type: string | null; publishedAt: string | null };
 
 const DEST: Record<string, string> = { nova: "Fica na coluna Novas da Triagem", em_analise: "Vai para a coluna Em análise", aprovada: "Vai para a coluna Aprovadas", descartada: "Vai para a coluna Descartadas" };
@@ -113,7 +113,7 @@ export default function EditalPage() {
     const question = mode === "resumo" ? "Faça um resumo executivo do edital." : q.trim();
     if (mode === "pergunta" && question.length < 3) return;
     if (!payload?.documents.length && !(await readAttachments())) return;
-    const history = turns.filter((t) => !t.pending && !t.failed && t.answer).slice(-6).map((t) => ({ question: t.question, answer: t.answer }));
+    const history = turns.filter((t) => !t.pending && !t.failed && t.answer).slice(-3).map((t) => ({ question: t.question, answer: t.answer }));
     setBusy(mode === "resumo" ? "sum" : "ask"); setNotice(null); viewer.current?.clearFocus(); if (mode === "pergunta") setQ("");
     setTurns((cur) => [...cur, { question, label: mode === "resumo" ? "Resumo do edital" : question, answer: "", citations: [], pending: true }]);
     const finish = (patch: Partial<Turn>) => setTurns((cur) => cur.map((t, i) => i === cur.length - 1 ? { ...t, ...patch, pending: false } : t));
@@ -121,7 +121,9 @@ export default function EditalPage() {
       const r = await fetch(`/api/opportunities/${encodeURIComponent(id)}/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question, mode, history }) });
       const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`);
       const omitted = Array.isArray(b.omitted) && b.omitted.length ? `\n\nFicaram de fora desta leitura: ${b.omitted.join("; ")}.` : "";
-      finish({ answer: (typeof b.answer === "string" ? b.answer : "") + omitted, citations: Array.isArray(b.citations) ? b.citations : [] });
+      const coverage = typeof b.coverage === "string" && b.coverage ? b.coverage : "";
+      const cost = b.usage && typeof b.usage.costUsd === "number" ? `Custo estimado desta resposta: US$ ${b.usage.costUsd.toFixed(3).replace(".", ",")}.` : "";
+      finish({ answer: (typeof b.answer === "string" ? b.answer : "") + omitted, citations: Array.isArray(b.citations) ? b.citations : [], meta: [coverage, cost].filter(Boolean).join(" ") });
     } catch (e) { finish({ failed: true, answer: e instanceof Error ? e.message : "Não foi possível consultar o edital." }); } finally { setBusy(""); }
   }
   function submit(e: FormEvent) { e.preventDefault(); void ask(); }
@@ -188,7 +190,7 @@ export default function EditalPage() {
           {turns.map((t, i) => <div key={i} className="turn">
             <div className="msg q">{t.label}</div>
             {t.pending ? <div className="msg a wait">{busy === "docs" ? "Lendo o edital e os anexos…" : "O Claude está lendo o edital para responder…"}</div>
-              : <div className={`msg a${t.failed ? " fail" : ""}`}><div style={{ whiteSpace: "pre-wrap" }}>{t.answer}</div>{t.citations.length > 0 && <div className="accnote" style={{ margin: "8px 0 4px" }}>Trechos do edital usados na resposta. Clique para ir ao trecho.</div>}{t.citations.map((ct, j) => <button key={j} className="src" type="button" onClick={() => viewer.current?.jumpTo({ page: ct.page ?? null, text: ct.excerpt ?? null })}><span className="path">{ct.document || "Documento"}{ct.page != null ? ` › página ${ct.page}${ct.endPage ? `–${ct.endPage}` : ""}` : ""}</span>“{ct.excerpt || "Trecho não retornado"}”</button>)}</div>}
+              : <div className={`msg a${t.failed ? " fail" : ""}`}><div style={{ whiteSpace: "pre-wrap" }}>{t.answer}</div>{t.citations.length > 0 && <div className="accnote" style={{ margin: "8px 0 4px" }}>Trechos do edital usados na resposta. Clique para ir ao trecho.</div>}{t.citations.map((ct, j) => <button key={j} className="src" type="button" onClick={() => viewer.current?.jumpTo({ page: ct.page ?? null, text: ct.excerpt ?? null })}><span className="path">{ct.document || "Documento"}{ct.page != null ? ` › página ${ct.page}${ct.endPage ? `–${ct.endPage}` : ""}` : ""}</span>“{ct.excerpt || "Trecho não retornado"}”</button>)}{t.meta && <div className="accnote" style={{ marginTop: 8 }}>{t.meta}</div>}</div>}
           </div>)}
           <div ref={chatEnd}/>
         </div>

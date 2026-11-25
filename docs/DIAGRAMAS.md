@@ -77,7 +77,7 @@ flowchart TB
 | Execução | Vercel, região `gru1` (São Paulo), `vercel.json` com `regions` e `crons` | Funções de até 300 s. A região reduz falhas na API de arquivos e itens do PNCP |
 | Coleta | `app/api/scheduled/ingestion`, `app/api/ingestion/sync`, `lib/server/ingestion.ts`, `lib/server/neuro/*`, `triage-run.ts`, `rescore.ts` | Lotes encadeados com teto `RADAR_MAX_LOTES` (padrão 40) |
 | Persistência | Supabase PostgreSQL 16 com `pgcrypto` e `vector`; Storage com bucket privado `licitacoes` | Acesso exclusivo pela credencial de serviço no servidor |
-| IA | Claude Haiku 5.5 (classificação e triagem), Claude Opus 5.5 (`CLAUDE_MODEL`, análise documental) | Embeddings Voyage ou OpenAI implementados como provedor alternativo, não ativos |
+| IA | Claude Haiku 5.5 (classificação e triagem), Claude Fable 5.2 (`CLAUDE_MODEL`, análise documental; reserva Claude Opus 5.5) | Embeddings Voyage ou OpenAI implementados como provedor alternativo, não ativos |
 
 ### A2. Sequência da coleta semanal
 
