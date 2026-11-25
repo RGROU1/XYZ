@@ -3,9 +3,11 @@ import type { BetaContentBlockParam, BetaMessageParam, BetaRequestDocumentBlock,
 import type { DatabaseClient } from "@/lib/server/supabase";
 import { estimateCostUsd, selectChunks, splitIntoBlocks, type EditalChunk } from "@/lib/server/edital-retrieval";
 
-// Modelo da leitura de editais. Pode ser trocado sem novo deploy de código definindo CLAUDE_MODEL na Vercel
-// (por exemplo claude-sonnet-5-5, que custa metade).
-export const CLAUDE_MODEL = process.env.CLAUDE_MODEL || "claude-opus-5-5";
+// Modelo da leitura de editais: o mais capaz disponível na API (Claude Fable 5.2). Pode ser trocado sem novo
+// deploy de código definindo CLAUDE_MODEL na Vercel. Se a conta não tiver acesso a ele, a pergunta é refeita
+// uma vez com o modelo reserva (CLAUDE_MODEL_RESERVA, padrão Claude Opus 5.5).
+export const CLAUDE_MODEL = process.env.CLAUDE_MODEL || "claude-fable-5-2";
+const CLAUDE_FALLBACK_MODEL = process.env.CLAUDE_MODEL_RESERVA || "claude-opus-5-5";
 
 /** Limite de texto do edital enviado por pergunta (cerca de 20 mil tokens) e por resumo (cerca de 40 mil). */
 const MAX_CHARS_QUESTION = Number(process.env.CLAUDE_MAX_CHARS_PERGUNTA || 70_000);
@@ -205,16 +207,25 @@ export async function askEdital(db: DatabaseClient, licitacaoId: string, mode: E
   messages.push({ role: "user", content });
 
   const client = getClaudeClient();
-  const stream = client.beta.messages.stream({
-    model: CLAUDE_MODEL,
-    max_tokens: mode === "resumo" ? 16000 : 8000,
+  const run = (model: string) => client.beta.messages.stream({
+    model,
+    max_tokens: mode === "resumo" ? 32000 : 16000,
     system: SYSTEM_PROMPT,
-    output_config: { effort: "medium" },
+    output_config: { effort: "high" },
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
     messages,
-  });
-  const message = await stream.finalMessage();
+  }).finalMessage();
+  let message;
+  try {
+    message = await run(CLAUDE_MODEL);
+  } catch (error) {
+    // Modelo indisponível para a conta (sem acesso, nome inválido ou exigência de retenção): usa o reserva.
+    const unavailable = error instanceof Anthropic.NotFoundError || error instanceof Anthropic.PermissionDeniedError || error instanceof Anthropic.BadRequestError;
+    if (!unavailable || CLAUDE_FALLBACK_MODEL === CLAUDE_MODEL) throw error;
+    console.warn(`[edital-pergunta] ${CLAUDE_MODEL} indisponível (${error instanceof Error ? error.message.slice(0, 200) : "erro"}); usando ${CLAUDE_FALLBACK_MODEL}.`);
+    message = await run(CLAUDE_FALLBACK_MODEL);
+  }
   if (message.stop_reason === "refusal") throw new Error("o modelo recusou a pergunta. Reformule e tente de novo.");
 
   let answer = "";
