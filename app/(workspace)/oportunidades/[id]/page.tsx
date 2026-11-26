@@ -108,11 +108,13 @@ export default function EditalPage() {
   /** Leva o documento aberto à primeira ocorrência de um termo (chips de termos da Evidência). */
   function goToTerm(term: string) { const r = viewer.current?.search(term) ?? null; if (r?.length) viewer.current?.jumpTo({ page: r[0].page, text: r[0].text }); }
   useEffect(() => { chatEnd.current?.scrollIntoView({ block: "nearest" }); }, [turns]);
+  const readCount = (payload?.documents ?? []).filter((d) => d.has_file).length;
   async function readAttachments(): Promise<boolean> { setBusy("docs"); setNotice(null); try { const r = await fetch(`/api/opportunities/${encodeURIComponent(id)}/documents`, { method: "POST" }); const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`); setNotice({ ok: true, text: `Leitura concluída: ${b.processed ?? 0} anexos processados, ${b.pages ?? 0} páginas.` }); await load(true); return true; } catch (e) { setNotice({ ok: false, text: e instanceof Error ? e.message : "Não foi possível ler os anexos." }); return false; } finally { setBusy(""); } }
   async function ask(mode: "pergunta" | "resumo" = "pergunta") {
     const question = mode === "resumo" ? "Faça um resumo executivo do edital." : q.trim();
     if (mode === "pergunta" && question.length < 3) return;
-    if (!payload?.documents.length && !(await readAttachments())) return;
+    // Sem nenhum arquivo guardado (ou só anexos ignorados antes), o Radar lê os anexos do PNCP antes de perguntar.
+    if (!payload?.documents.some((d) => d.has_file)) await readAttachments();
     const history = turns.filter((t) => !t.pending && !t.failed && t.answer).slice(-3).map((t) => ({ question: t.question, answer: t.answer }));
     setBusy(mode === "resumo" ? "sum" : "ask"); setNotice(null); viewer.current?.clearFocus(); if (mode === "pergunta") setQ("");
     setTurns((cur) => [...cur, { question, label: mode === "resumo" ? "Resumo do edital" : question, answer: "", citations: [], pending: true }]);
@@ -186,7 +188,7 @@ export default function EditalPage() {
       <aside className="card ask" aria-label="Faça buscas no edital">
         <div className="card-h"><div><h2>Faça buscas no edital</h2><small>Pergunte qualquer coisa sobre o edital: o que ele está solicitando, uma dúvida sobre um item, uma sugestão para a proposta. A API do Claude lê o edital e os anexos e responde citando o documento e a página.</small></div></div>
         <div className="chat" aria-live="polite">
-          {!turns.length && <div className="msg a">{payload?.documents.length ? `${payload.documents.length} ${payload.documents.length === 1 ? "documento lido" : "documentos lidos"}. Escreva sua pergunta abaixo.` : "Na primeira pergunta, o Radar lê o edital e os anexos do PNCP. Isso pode levar de 1 a 2 minutos; as perguntas seguintes são mais rápidas."}</div>}
+          {!turns.length && <div className="msg a">{readCount ? `${readCount} ${readCount === 1 ? "documento lido" : "documentos lidos"}. Escreva sua pergunta abaixo.` : "Na primeira pergunta, o Radar lê o edital e os anexos do PNCP. Isso pode levar de 1 a 2 minutos; as perguntas seguintes são mais rápidas."}</div>}
           {turns.map((t, i) => <div key={i} className="turn">
             <div className="msg q">{t.label}</div>
             {t.pending ? <div className="msg a wait">{busy === "docs" ? "Lendo o edital e os anexos…" : "O Claude está lendo o edital para responder…"}</div>
