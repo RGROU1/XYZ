@@ -106,7 +106,7 @@ Controle de acesso por usuário (o painel é de acesso aberto por decisão de ne
 | Execução | Vercel, região `gru1` (São Paulo) | Publicação contínua a partir da branch `main`, ambientes de pré-visualização por pull request e agendamento da coleta. A região próxima ao PNCP reduz latência e falhas de rede na consulta ao portal |
 | Persistência | Supabase: PostgreSQL com extensões `pgcrypto` e `vector` | Contratações, segmentos, vocabulário, avaliações, itens, documentos e histórico de coletas |
 | Arquivos | Supabase Storage, bucket privado `licitacoes` | Cópia dos documentos do edital, obtidos do PNCP ou enviados pela equipe |
-| Inteligência artificial | API do Claude | Leitura semântica para classificação (Claude Haiku 5.5) e análise documental (Claude Opus 5.5) |
+| Inteligência artificial | API do Claude | Seleção em duas etapas: peneira (Claude Haiku 5.5) e juiz final (Claude Fable 5.2, com Claude Opus 5.5 de reserva); análise documental |
 
 Os diagramas detalhados de componentes, da coleta semanal, da página do edital e da metodologia de classificação estão em [`docs/DIAGRAMAS.md`](docs/DIAGRAMAS.md).
 
@@ -170,9 +170,9 @@ Antes de qualquer chamada ao modelo, um filtro léxico de baixo custo (`passesHe
 
 O volume submetido à leitura semântica por lote é limitado a 600 editais (`RADAR_NEURO_POR_LOTE`); o excedente é tratado no lote seguinte.
 
-### 7.4 Leitura semântica (componente neural)
+### 7.4 Peneira semântica (componente neural, primeira etapa)
 
-Cada contratação pré-selecionada é avaliada pelo **Claude Haiku 5.5** (`RADAR_SEMANTICA_MODELO`), em grupos de 30 por requisição e até seis requisições simultâneas.
+Cada contratação pré-selecionada é lida pelo **Claude Haiku 5.5** (`RADAR_SEMANTICA_MODELO`), em grupos de 30 por requisição e até seis requisições simultâneas. Esta etapa é uma **peneira de alta cobertura**: não decide a entrada na base. Segue para o juiz (seção 7.5) a contratação com aderência ≥ 0,30 em algum segmento (`RADAR_PENEIRA_MIN`).
 
 **Perfis semânticos dos segmentos.** O conhecimento de domínio é apresentado ao modelo sob a forma de perfis descritivos, cada um composto por:
 
@@ -183,7 +183,7 @@ Os perfis resultam da união de duas fontes (`buildProfiles`):
 
 | Fonte | Conteúdo | Manutenção |
 |---|---|---|
-| `lib/server/neuro/segment-profiles.ts` | 319 contextos de referência elaborados com a equipe comercial: cozinha 58, infusões 51, enfermagem 50, dispensários 46, unitarizadora 43, RSS 36, insumos 35 | Versionada no código |
+| `lib/server/neuro/segment-profiles.ts` | 190 contextos de referência elaborados com a equipe comercial (positivos e negativos): cozinha 51, RSS 36, insumos 35, dispensários 27, enfermagem 15, infusões 15, unitarizadora 11. O catálogo de produtos por segmento usado pelo juiz final fica em `lib/server/neuro/judge.ts` e prevalece sobre os perfis em caso de conflito | Versionada no código |
 | Tabela `mapa_termos` | Cada termo ativo, com sua observação e narrativa. Âncoras e contextos tornam-se positivos; exclusões tornam-se negativos | Editável pela interface, vigente a partir da coleta seguinte |
 
 **Rubrica de calibração.** O modelo recebe uma escala fixa, que garante significado estável à nota entre execuções:
@@ -202,9 +202,23 @@ Contratações que correspondem a uma armadilha do segmento recebem, nesse segme
 
 **Eficiência.** Os perfis compõem o prompt de sistema com cache, de modo que as requisições subsequentes de uma coleta reaproveitam o processamento dessa parte. O veredito é armazenado junto ao edital e reutilizado quando a mesma contratação reaparece, evitando nova leitura.
 
-### 7.5 Zona de incerteza e leitura dos itens
+### 7.5 Itens e juiz final (segunda etapa)
 
-Objetos genéricos ("aquisição de equipamentos hospitalares") frequentemente só revelam o produto na relação de itens. Quando a maior aderência de uma contratação situa-se entre **0,30 e 0,63** (`GRAY_ZONE`), o motor obtém os itens da compra no PNCP, incorpora até 40 descrições ao texto e submete a contratação a uma segunda leitura. A segunda leitura prevalece, por dispor de mais informação. Até 40 contratações por lote recebem esse tratamento (`RADAR_ITENS_POR_LOTE`), priorizadas por aderência. Os itens obtidos são persistidos em `licitacoes_itens`.
+**Motivo.** Medição de 25/11/2026 sobre as 38 contratações gravadas pela leitura de uma etapa: 1 era do ramo, 5 duvidosas e 32 irrelevantes. A leitura de uma etapa avaliava a área do hospital (nutrição, resíduos, cozinha) em vez do produto vendido, e aprovava armadilhas que ela própria identificava na justificativa. Conjunto de referência: `tests/fixtures/selecao-referencia-2026-11-25.json`.
+
+**Itens.** Para as contratações aprovadas na peneira, o motor obtém os itens da compra no PNCP (até 40 contratações por lote, `RADAR_ITENS_POR_LOTE`, priorizadas por aderência) e incorpora até 40 descrições ao texto.
+
+**Juiz.** O texto com os itens é submetido ao modelo mais capaz disponível, **Claude Fable 5.2** (`RADAR_JUIZ_MODELO`; se a conta não tiver acesso, **Claude Opus 5.5**, `RADAR_JUIZ_MODELO_RESERVA`), com raciocínio interno, em grupos de 6 (`RADAR_JUIZ_LOTE`), esforço `medium` (`RADAR_JUIZ_ESFORCO`). A pergunta é única: *a contratação compra um produto que a SisnacMed vende?* O critério é o **catálogo** por segmento (`CATALOGO`, em `lib/server/neuro/judge.ts`), com o que a empresa vende e o que parece mas não é; os perfis completos seguem como referência de vocabulário. Para cada contratação, o juiz devolve segmento, veredito, produto identificado e justificativa:
+
+| Veredito | Quando | Aderência usada na nota |
+|---|---|---|
+| compra | O objeto ou os itens nomeiam um produto do catálogo | 0,90 (relevante) |
+| talvez | O texto indica uma família de produto do catálogo sem detalhar, e nada o exclui | 0,65 (revisar) |
+| nao | Todo o resto: material genérico, serviço, compra do medicamento ou da nutrição pronta, armadilhas | descarta |
+
+**Regras de entrada.** Só entra na base a contratação julgada como *compra* ou *talvez*, no segmento indicado pelo juiz, com nota ≥ 50 (`RADAR_CORTE_MINIMO`). Termos literais de outros segmentos não criam segmento novo. Contratação não julgada (barrada na peneira, sem tempo no lote ou falha da API) não entra.
+
+**Medição.** `node scripts/avaliar-selecao.cjs` (com `ANTHROPIC_API_KEY`) julga o conjunto de referência e informa precisão, cobertura, tokens e custo.
 
 ### 7.6 Camada simbólica
 
@@ -260,7 +274,7 @@ A contratação assume o melhor segmento, ordenado primeiro pela decisão e depo
 
 | Condição | Comportamento |
 |---|---|
-| Leitura semântica indisponível para um edital no tempo do lote, ou falha da API | O edital é avaliado pelo motor de regras e armazenado se apresentar âncora literal e nota ≥ 50 (`RADAR_CORTE_MINIMO`). Os demais são reavaliados na varredura seguinte. Após quatro falhas consecutivas, o lote interrompe as chamadas ao modelo |
+| Peneira ou juiz indisponíveis para um edital no tempo do lote, ou falha da API | O edital não é armazenado (o termo literal não é suficiente). Após quatro falhas, o lote interrompe as chamadas ao modelo |
 | `RADAR_MOTOR=regras` ou ausência de credencial de IA | Desativa o motor neuro-simbólico. A classificação passa ao motor de regras |
 | `RADAR_SEMANTICA=embeddings` (credencial `VOYAGE_API_KEY` ou `OPENAI_API_KEY`) | A aderência é estimada por similaridade de cosseno entre vetores de 1024 dimensões do edital e dos contextos positivos, normalizada entre `RADAR_COS_PISO` (0,30) e `RADAR_COS_TETO` (0,75) e reduzida à metade quando o edital se aproxima mais de um contexto negativo |
 
@@ -272,7 +286,7 @@ A contratação assume o melhor segmento, ordenado primeiro pela decisão e depo
 
 | Registro | Conteúdo |
 |---|---|
-| `licitacoes.analise_json` | Versão do motor (`neuro-simbolico-v1`), provedor semântico, decisão, segmento, aderência por segmento, justificativa do modelo, itens lidos, termos encontrados e decomposição da nota de cada segmento |
+| `licitacoes.analise_json` | Versão do motor (`neuro-simbolico-v2`), provedor semântico, decisão, segmento, aderência por segmento, veredito do juiz (modelo, produto identificado), justificativa do modelo, itens lidos, termos encontrados e decomposição da nota de cada segmento |
 | `licitacoes.evidencias_json` | Evidência "Leitura semântica (IA)" com a justificativa e a fonte considerada (objeto, ou objeto e itens), e cada termo encontrado com o trecho correspondente |
 | `licitacoes_avaliacoes` | Uma linha por edital e segmento, com parcelas, nota, decisão, regra, justificativa e versão do motor |
 | `sync_runs.mensagem`, `conectores_fonte.config_json.ultima_rodada` | Indicadores de cada lote: recebidos, lidos, reaproveitados, relidos com itens, não lidos, gravados, novos, distribuição por faixa de aderência e amostra dos editais de maior aderência com a respectiva justificativa |
@@ -360,7 +374,11 @@ Modelo comentado em [.env.example](.env.example). Alterações em variáveis exi
 |---|---|---|
 | `RADAR_MOTOR` | neuro-simbólico | `regras` desativa o motor neuro-simbólico |
 | `RADAR_SEMANTICA` | automático | Provedor semântico: `claude` ou `embeddings` |
-| `RADAR_SEMANTICA_MODELO` | `claude-haiku-5-5` | Modelo da leitura semântica |
+| `RADAR_SEMANTICA_MODELO` | `claude-haiku-5-5` | Modelo da peneira (primeira etapa) |
+| `RADAR_PENEIRA_MIN` | `0.3` | Aderência mínima da peneira para ir ao juiz |
+| `RADAR_JUIZ_MODELO` | `claude-fable-5-2` | Modelo do juiz final |
+| `RADAR_JUIZ_MODELO_RESERVA` | `claude-opus-5-5` | Juiz usado se a conta não tiver acesso ao principal |
+| `RADAR_JUIZ_ESFORCO` | `medium` | Esforço de raciocínio do juiz |
 | `RADAR_PESOS` | semântico prioritário | `pdf` adota a calibração alternativa |
 | `RADAR_CORTE_MINIMO` | `50` | Nota mínima no modo de contingência por regras |
 | `RADAR_NEURO_POR_LOTE` | `600` | Editais submetidos à leitura semântica por lote |

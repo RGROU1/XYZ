@@ -26,8 +26,9 @@ const FETCH_BUDGET_MS = 230000;
 const FETCH_BUDGET_WITH_TRIAGE_MS = 160000;
 const TRIAGE_BUDGET_MS = 75000;
 /** Motor neuro-simbólico: leitura do PNCP mais curta, para sobrar tempo à leitura semântica na mesma execução. */
-const FETCH_BUDGET_NEURO_MS = 120000;
-const NEURO_BUDGET_MS = 120000;
+const FETCH_BUDGET_NEURO_MS = 100000;
+/** Peneira + itens + juiz. O juiz (modelo mais capaz) é mais lento: fica com a maior parte do tempo. */
+const NEURO_BUDGET_MS = 150000;
 /** Com o Claude, a leitura de páginas para quando já há este número de editais da saúde com prazo aberto (o resto fica para o próximo lote). */
 const NEURO_CAP = Math.max(50, Number(process.env.RADAR_NEURO_POR_LOTE ?? 600) || 600);
 
@@ -282,14 +283,12 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual", options
       : null;
     const neuroItems: Normalized[] = neuro ? candidates.flatMap(({ item, scores, byRules, probe }): Normalized[] => {
       const result = neuro.results.get(probe.chave_unica);
-      if (!result) {
-        // Sem leitura semântica no tempo: o edital com âncora literal segue pelo motor de regras v3.
-        if (!byRules || (scores[0]?.score ?? 0) < MIN_STORED_SCORE) return [];
-        return [{ item, scores, byRules, row: toRow(item, scores, connector.id, withAnalysis, hasIdf) }];
-      }
+      // Sem julgamento no tempo: não entra. Palavra solta do Mapa de termos não basta (ex.: "NUTRIÇÃO PARENTERAL"
+      // puxava a compra da própria nutrição, que a SisnacMed não vende).
+      if (!result) return [];
       const best = result.best;
-      // Entrada pela decisão do motor neuro-simbólico (relevante ou revisar), sem corte separado em %.
-      if (!best || best.decisao === "descartar") return [];
+      // Entrada pela decisão do juiz e do motor (relevante ou revisar) e pelo corte de gravação (>= 50).
+      if (!best || best.decisao === "descartar" || best.score_final < MIN_STORED_SCORE) return [];
       const adapted = neuroScores(result.evaluations);
       const base = toRow(item, adapted, connector.id, false, hasIdf);
       const semanticEvidence = result.verdict.motivo ? [{ termo: "Leitura semântica (IA)", fonte: result.items.length ? "objeto e itens da contratação no PNCP" : "objeto da contratação no PNCP", trecho: result.verdict.motivo }] : [];
@@ -342,7 +341,7 @@ export async function syncPncp(origin: "manual" | "agendada" = "manual", options
     const sentToAi = toJudge.length;
     const finished = new Date().toISOString();
     await db.from("conectores_fonte").update({ status: "conectado", ativo: true, ultima_sincronizacao: finished, total_coletado: Number(connector.total_coletado || 0) + newCount, ultima_mensagem: null, config_json: { ...config, scan_day: scanDay, horizon_days: SEARCH_HORIZON_DAYS, modalities: MODALITIES, cursors, scan_complete: scanComplete, sweep_started: sweepStart, sweep_date_final: dateFinal, ultima_rodada: { motor: neuroOn ? NEURO_VERSION : "regras-v3", neuro: neuro ? { provedor: neuro.provider, ...neuro.stats, gravados: neuroSaved.length, detalhes: details } : null, recebidos: received, unicos: uniqueItems.size, com_ancora: byRulesCount, enviados_ia: sentToAi, confirmados_ia: forTriage, novos: newCount, paginas: pagesRead } } }).eq("id", connector.id);
-    await db.from("sync_runs").update({ status: "concluida", itens_recebidos: received, itens_novos: newCount, concluida_em: finished, mensagem: neuro ? `Motor neuro-simbólico (${neuro.provider}): ${received} retornados em ${pagesRead} páginas; ${candidates.length} candidatos lidos pelo contexto (${neuro.stats.lidos} novos, ${neuro.stats.reaproveitados} reaproveitados, ${neuro.stats.com_itens} relidos com os itens${neuro.stats.sem_leitura ? ", " + neuro.stats.sem_leitura + " sem leitura" + (neuro.stats.erro ? " (erro da IA: " + neuro.stats.erro + ")" : " no tempo") : ""}); ${normalizedItems.length} gravados (decisão relevante ou revisar); ${newCount} novos. ${progress(cursors)}. ${rateLimited ? "PNCP limitou as consultas; a varredura continua na próxima rodada" : scanComplete ? "Varredura completa concluída; a próxima rodada começa outra" : "A varredura continua na próxima rodada"}. Encerramento até ${dateFinal}.` : `${received} retornados em ${pagesRead} páginas; ${byRulesCount} com âncora do Mapa de termos e prazo aberto${sentToAi ? ", " + forTriage + " de " + sentToAi + " da área da saúde sem âncora confirmados pela leitura por contexto da IA" : ""}, gravados; ${newCount} novos. ${progress(cursors)}. ${rateLimited ? "PNCP limitou as consultas; a varredura continua na próxima rodada" : scanComplete ? "Varredura completa concluída; a próxima rodada começa outra" : "A varredura continua na próxima rodada"}. Encerramento até ${dateFinal}.` }).eq("id", run.id);
+    await db.from("sync_runs").update({ status: "concluida", itens_recebidos: received, itens_novos: newCount, concluida_em: finished, mensagem: neuro ? `Motor neuro-simbólico (${neuro.provider}): ${received} retornados em ${pagesRead} páginas; ${candidates.length} candidatos lidos pela peneira (${neuro.stats.lidos} novos, ${neuro.stats.reaproveitados} já julgados antes, ${neuro.stats.peneira_passou} passaram para o juiz ${neuro.stats.juiz.modelo}: ${neuro.stats.juiz.compra} compra, ${neuro.stats.juiz.talvez} talvez, ${neuro.stats.juiz.nao} não, ${neuro.stats.juiz.sem_julgamento} sem julgamento; ${neuro.stats.com_itens} com os itens lidos${neuro.stats.sem_leitura ? ", " + neuro.stats.sem_leitura + " sem leitura" + (neuro.stats.erro ? " (erro da IA: " + neuro.stats.erro + ")" : " no tempo") : ""}); ${normalizedItems.length} gravados (juiz confirmou e nota >= ${MIN_STORED_SCORE}); ${newCount} novos. ${progress(cursors)}. ${rateLimited ? "PNCP limitou as consultas; a varredura continua na próxima rodada" : scanComplete ? "Varredura completa concluída; a próxima rodada começa outra" : "A varredura continua na próxima rodada"}. Encerramento até ${dateFinal}.` : `${received} retornados em ${pagesRead} páginas; ${byRulesCount} com âncora do Mapa de termos e prazo aberto${sentToAi ? ", " + forTriage + " de " + sentToAi + " da área da saúde sem âncora confirmados pela leitura por contexto da IA" : ""}, gravados; ${newCount} novos. ${progress(cursors)}. ${rateLimited ? "PNCP limitou as consultas; a varredura continua na próxima rodada" : scanComplete ? "Varredura completa concluída; a próxima rodada começa outra" : "A varredura continua na próxima rodada"}. Encerramento até ${dateFinal}.` }).eq("id", run.id);
     return { runId: run.id, received, newCount, saved: rows.length, pagesRead, finishedAt: finished, scanComplete };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Falha inesperada na sincronização PNCP.";

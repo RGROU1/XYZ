@@ -20,9 +20,9 @@ const { evaluateEdital } = require(path.join(temporary, 'score.cjs'));
 const { SEGMENT_PROFILES } = require(path.join(temporary, 'segment-profiles.cjs'));
 test.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
 
-test('perfis cobrem os 7 segmentos, com positivos e armadilhas', () => {
+test('perfis cobrem os 7 segmentos, com positivos', () => {
   assert.deepEqual(Object.keys(SEGMENT_PROFILES).sort(), ['cozinha', 'dispensarios', 'enfermagem', 'infusoes', 'insumos', 'rss', 'unitarizadora']);
-  for (const profile of Object.values(SEGMENT_PROFILES)) { assert.ok(profile.positivos.length >= 30); assert.ok(profile.negativos.length >= 3); }
+  for (const profile of Object.values(SEGMENT_PROFILES)) { assert.ok(profile.positivos.length >= 10); assert.ok(Array.isArray(profile.negativos)); }
 });
 
 test('buildProfiles junta termos do banco sem repetir e manda exclusão para armadilhas', () => {

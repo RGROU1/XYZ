@@ -3,7 +3,7 @@ import { cosine } from "@/lib/server/neuro/score";
 import { embedTexts, embeddingsEnabled } from "@/lib/server/neuro/embeddings";
 
 /**
- * Leitura semântica do motor neuro-simbólico: mede o quanto o objeto (e, na zona cinzenta, os itens) de cada
+ * Peneira do motor neuro-simbólico (primeira etapa; a decisão final é do juiz em judge.ts): mede o quanto o objeto (e, na zona cinzenta, os itens) de cada
  * edital se parece com cada um dos 7 segmentos, usando TODOS os contextos enviados pelo Rafael (segment-profiles.ts)
  * mais a observação e a narrativa dos termos ativos do Mapa de termos. A palavra exata não decide a entrada:
  * ela só reforça (âncora/contexto) ou derruba (exclusão) na fórmula de score.ts.
@@ -77,7 +77,8 @@ export function profilesPrompt(profiles: Record<string, SegmentProfile>) {
   }).join("\n\n");
 }
 
-export type SemanticVerdict = { aderencia: Record<string, number>; motivo: string };
+/** juiz: presente quando o edital passou pelo juiz final (judge.ts); sem ele, o edital não entra na base. */
+export type SemanticVerdict = { aderencia: Record<string, number>; motivo: string; juiz?: { modelo: string; veredito: "compra" | "talvez" | "nao"; segmento: string | null; produto: string } };
 
 const RUBRIC = [
   "Você é o leitor semântico do Radar de Licitações da SisnacMed (equipamentos e insumos hospitalares, 7 segmentos).",
