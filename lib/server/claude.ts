@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { BetaContentBlockParam, BetaMessageParam, BetaRequestDocumentBlock, BetaTextBlockParam } from "@anthropic-ai/sdk/resources/beta/messages";
 import type { DatabaseClient } from "@/lib/server/supabase";
 import { estimateCostUsd, selectChunks, splitIntoBlocks, type EditalChunk } from "@/lib/server/edital-retrieval";
+import { processOpportunityDocuments } from "@/lib/server/documents";
 
 // Modelo da leitura de editais: o mais capaz disponível na API (Claude Fable 5.2). Pode ser trocado sem novo
 // deploy de código definindo CLAUDE_MODEL na Vercel. Se a conta não tiver acesso a ele, a pergunta é refeita
@@ -169,9 +170,24 @@ async function logQuestion(db: DatabaseClient, row: Record<string, unknown>) {
 
 export async function askEdital(db: DatabaseClient, licitacaoId: string, mode: EditalMode, question: string, context: { edital?: string | null; orgao?: string | null }, history: EditalTurn[] = []): Promise<EditalAnswer> {
   const started = Date.now();
-  const docs = await loadDocuments(db, licitacaoId);
-  const empty: EditalAnswer = { answer: "Nenhum anexo lido ainda. Clique em \"Ler anexos\" para baixar os documentos do PNCP ou envie o PDF do edital, e depois faça a pergunta.", citations: [], documents: 0, omitted: [], coverage: null, usage: null };
-  if (!docs.length) return empty;
+  let docs = await loadDocuments(db, licitacaoId);
+  const empty: EditalAnswer = { answer: "", citations: [], documents: 0, omitted: [], coverage: null, usage: null };
+  // Nenhum anexo lido ainda: baixa e lê os anexos do PNCP agora, sem exigir clique em "Ler anexos".
+  if (!docs.length) {
+    let failure = "";
+    try {
+      await processOpportunityDocuments(licitacaoId);
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    }
+    docs = await loadDocuments(db, licitacaoId);
+    if (!docs.length) {
+      const { data: tried } = await db.from("edital_documentos").select("documento_nome,status_processamento,mensagem_erro").eq("licitacao_id", licitacaoId);
+      const reasons = (tried ?? []).filter((d) => d.mensagem_erro).map((d) => `${d.documento_nome}: ${d.mensagem_erro}`);
+      const why = failure || reasons.join("; ") || "o PNCP não listou anexos para esta licitação";
+      return { ...empty, answer: `Não consegui ler o edital desta licitação no PNCP (${why.slice(0, 400)}). Envie o PDF do edital pelo botão de envio nesta página e faça a pergunta de novo.` };
+    }
+  }
 
   if (DAILY_LIMIT_USD > 0) {
     const spent = await spentToday(db);
@@ -189,7 +205,7 @@ export async function askEdital(db: DatabaseClient, licitacaoId: string, mode: E
   const selection = selectChunks(chunks, mode === "resumo" ? SUMMARY_REQUEST : query, mode === "resumo" ? MAX_CHARS_SUMMARY : MAX_CHARS_QUESTION, { leadChunks: mode === "resumo" ? 3 : 1 });
   const { documents: textDocs, pageMaps } = buildTextDocuments(selection.selected);
   const documents = [...textDocs, ...scanned];
-  if (!documents.length) return { ...empty, omitted, answer: omitted.length ? "Os anexos deste edital não puderam ser lidos. Envie o PDF do edital pelo Radar e faça a pergunta de novo." : empty.answer };
+  if (!documents.length) return { ...empty, omitted, answer: "Os anexos deste edital não puderam ser lidos. Envie o PDF do edital pelo Radar e faça a pergunta de novo." };
 
   const header = `Edital ${context.edital ?? "sem número"}${context.orgao ? `, ${context.orgao}` : ""}.`;
   const coverageNote = selection.complete
@@ -254,6 +270,8 @@ export async function askEdital(db: DatabaseClient, licitacaoId: string, mode: E
       citations.push({ ...item, excerpt: item.excerpt.slice(0, 600) });
     }
   }
+  // A tela mostra texto simples: remove negrito e títulos em Markdown que o modelo às vezes usa.
+  answer = answer.replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
   if (message.stop_reason === "max_tokens") answer += "\n\n(Resposta interrompida pelo limite de tamanho. Faça uma pergunta mais específica.)";
 
   const servedBy = message.model || CLAUDE_MODEL;

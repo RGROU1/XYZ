@@ -17,7 +17,7 @@ export type PdfViewerHandle = {
   /** Procura o termo no texto do PDF aberto. Retorna null enquanto o documento não está pronto. */
   search: (term: string) => SearchHit[] | null;
 };
-type Props = { src: string; fallbackSrc?: string | null; downloadHref: string; title: string; terms: string[]; evidence: string[]; onReady?: (count: (term: string) => number) => void };
+type Props = { src: string; fallbackSrc?: string | null; downloadHref: string; title: string; terms: string[]; onReady?: (count: (term: string) => number) => void };
 
 const normalize = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[-–]/g, " ");
 const ZOOMS = [0.6, 0.8, 1, 1.25, 1.5, 2];
@@ -26,7 +26,7 @@ const ZOOMS = [0.6, 0.8, 1, 1.25, 1.5, 2];
  * Mostra o arquivo original do edital, página por página, com as marcações por cima.
  * O PDF não é convertido: cada página é desenhada pelo PDF.js a partir do arquivo do PNCP.
  */
-export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ src, fallbackSrc, downloadHref, title, terms, evidence, onReady }, ref) {
+export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ src, fallbackSrc, downloadHref, title, terms, onReady }, ref) {
   const scroller = useRef<HTMLDivElement>(null);
   const pageRefs = useRef(new Map<number, HTMLDivElement>());
   const canvasRefs = useRef(new Map<number, HTMLCanvasElement>());
@@ -149,13 +149,9 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
         }
       });
     });
-    evidence.filter(Boolean).slice(0, 5).forEach((text, index) => {
-      const found = linesFor(text);
-      if (found) next.push({ kind: "evidence", page: found[0].page, key: `e${index}`, ...boxOf(found) });
-    });
     // Recalcular as marcações (ex.: vocabulário relido a cada minuto) preserva o destaque do trecho citado.
     setMarks((current) => [...next, ...current.filter((mark) => mark.kind === "flash")]);
-  }, [state, lines, terms, evidence, linesFor]);
+  }, [state, lines, terms]);
 
   // DOCX: marca as palavras-chave no texto convertido e avisa a página quantas vezes cada termo aparece.
   useEffect(() => {
@@ -236,7 +232,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
   return <section className="card pdf-card" aria-label="Documento do edital">
     <div className="pdf-bar">
       <div className="pdf-title"><strong>{title}</strong><span>{state === "docx" ? "Documento DOCX publicado no PNCP, convertido em texto" : "Documento original, página por página, como foi publicado no PNCP"}</span></div>
-      <div className="pdf-legend"><span className="lg lg-term">Palavra-chave</span><span className="lg lg-ev">Evidência</span><span className="lg lg-search">Busca</span>{state === "ready" && <span className="pdf-count">{termCount} {termCount === 1 ? "marcação" : "marcações"}</span>}</div>
+      <div className="pdf-legend"><span className="lg lg-term">Palavra-chave</span><span className="lg lg-ev">Trecho selecionado</span><span className="lg lg-search">Busca</span>{state === "ready" && <span className="pdf-count">{termCount} {termCount === 1 ? "marcação" : "marcações"}</span>}</div>
       {state === "ready" && <span className="pdf-count">Página {current} de {pages.length}</span>}
       <div className="pdf-zoom" role="group" aria-label="Zoom">
         <button type="button" aria-label="Diminuir" onClick={() => setZoom((value) => ZOOMS[Math.max(0, ZOOMS.indexOf(value) - 1)])}><Minus size={13}/></button>

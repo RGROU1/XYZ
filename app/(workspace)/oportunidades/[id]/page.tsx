@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { FormEvent, KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PdfViewer, type PdfViewerHandle } from "@/components/pdf-viewer";
+import { cleanEvidence } from "@/lib/shared/evidence-display";
 import { Err, REASONS, ST, ST_KEYS, brl, catOf, cv, days, fmtTs, setTriage, useRadar } from "@/lib/client/radar";
 
 type Source = Record<string, any>;
@@ -68,7 +69,8 @@ export default function EditalPage() {
   const o = payload?.opportunity;
   const src: Source = o?.fonte_json ?? {};
   const evidence = useMemo(() => o ? jsonArray(o.evidencias_json) : [], [o]);
-  const evidenceTexts = useMemo(() => evidence.map((e) => String(e.trecho || "")).filter((t) => t.length > 12), [evidence]);
+  // Trechos sem o cabeçalho repetido das páginas e sem evidências duplicadas.
+  const shownEvidence = useMemo(() => cleanEvidence(evidence), [evidence]);
   const terms = useMemo(() => o?.termos_encontrados ?? [], [o]);
   // Marcações no documento: termos achados no objeto + todo o vocabulário ativo do Mapa de termos.
   const vocabTerms = useMemo(() => {
@@ -81,7 +83,8 @@ export default function EditalPage() {
   const acc = useMemo(() => counter ? terms.map((k) => { const n = counter(k); return { k, n }; }) : null, [counter, terms]);
   const stored = useMemo<View[]>(() => (payload?.documents ?? []).filter((d) => d.has_file).map((d) => ({ key: `doc:${d.id}`, name: d.documento_nome, meta: `Guardado no Radar${d.paginas ? ` · ${d.paginas} páginas` : ""}`, src: `/api/opportunities/${encodeURIComponent(id)}/documents/${d.id}`, download: `/api/opportunities/${encodeURIComponent(id)}/documents/${d.id}?download=1`, fallback: null })), [payload, id]);
   const fromPncp = useMemo<View[]>(() => (files ?? []).map((f) => ({ key: `pncp:${f.seq}`, name: f.name, meta: [f.type, f.publishedAt ? `publicado no PNCP em ${pncpDate(f.publishedAt).slice(0, 10)}` : null].filter(Boolean).join(" · "), src: `/api/opportunities/${encodeURIComponent(id)}/files/${f.seq}`, download: direct ? `${direct}/arquivos/${f.seq}` : `/api/opportunities/${encodeURIComponent(id)}/files/${f.seq}?download=1`, fallback: pncpBaseOf(payload?.opportunity) ? `${pncpBaseOf(payload?.opportunity)}/arquivos/${f.seq}` : null })), [files, id, direct, payload]);
-  const views = useMemo(() => [...stored, ...fromPncp], [stored, fromPncp]);
+  // O mesmo arquivo guardado no Radar e publicado no PNCP aparece uma vez só (a cópia guardada).
+  const views = useMemo(() => { const kept = new Set(stored.map((v) => norm(v.name))); return [...stored, ...fromPncp.filter((v) => !kept.has(norm(v.name)))]; }, [stored, fromPncp]);
   const file = views.find((v) => v.key === active) ?? (files !== null ? views[0] : stored[0]) ?? null;
   async function upload(picked: File | undefined) {
     if (!picked) return; setBusy("up"); setNotice(null);
@@ -108,11 +111,13 @@ export default function EditalPage() {
   /** Leva o documento aberto à primeira ocorrência de um termo (chips de termos da Evidência). */
   function goToTerm(term: string) { const r = viewer.current?.search(term) ?? null; if (r?.length) viewer.current?.jumpTo({ page: r[0].page, text: r[0].text }); }
   useEffect(() => { chatEnd.current?.scrollIntoView({ block: "nearest" }); }, [turns]);
+  const readCount = (payload?.documents ?? []).filter((d) => d.has_file).length;
   async function readAttachments(): Promise<boolean> { setBusy("docs"); setNotice(null); try { const r = await fetch(`/api/opportunities/${encodeURIComponent(id)}/documents`, { method: "POST" }); const b = await r.json(); if (!r.ok || b.error) throw new Error(b.error || `Falha HTTP ${r.status}`); setNotice({ ok: true, text: `Leitura concluída: ${b.processed ?? 0} anexos processados, ${b.pages ?? 0} páginas.` }); await load(true); return true; } catch (e) { setNotice({ ok: false, text: e instanceof Error ? e.message : "Não foi possível ler os anexos." }); return false; } finally { setBusy(""); } }
   async function ask(mode: "pergunta" | "resumo" = "pergunta") {
     const question = mode === "resumo" ? "Faça um resumo executivo do edital." : q.trim();
     if (mode === "pergunta" && question.length < 3) return;
-    if (!payload?.documents.length && !(await readAttachments())) return;
+    // Sem nenhum arquivo guardado (ou só anexos ignorados antes), o Radar lê os anexos do PNCP antes de perguntar.
+    if (!payload?.documents.some((d) => d.has_file)) await readAttachments();
     const history = turns.filter((t) => !t.pending && !t.failed && t.answer).slice(-3).map((t) => ({ question: t.question, answer: t.answer }));
     setBusy(mode === "resumo" ? "sum" : "ask"); setNotice(null); viewer.current?.clearFocus(); if (mode === "pergunta") setQ("");
     setTurns((cur) => [...cur, { question, label: mode === "resumo" ? "Resumo do edital" : question, answer: "", citations: [], pending: true }]);
@@ -175,18 +180,18 @@ export default function EditalPage() {
     <div className="dgrid">
       <div className="card"><div className="card-h"><div><h2>Evidência e acurácia</h2><small>Por que esta licitação entrou no Radar</small></div></div>
         <div className="evid">
-          {evidence.length ? evidence.slice(0, 6).map((e, i) => <button key={i} type="button" className="ev-btn" onClick={() => viewer.current?.jumpTo({ page: Number(e.pagina) || null, text: String(e.trecho || "") })}><div className="ev"><small>Evidência · {String(e.termo || "termo")}{e.fonte ? ` · ${String(e.fonte)}` : ""}{e.pagina ? ` · página ${String(e.pagina)}` : ""}</small>{String(e.trecho || o.objeto)}</div></button>)
+          {shownEvidence.length ? shownEvidence.map((e, i) => <button key={i} type="button" className="ev-btn" title={e.page ? "Mostrar este trecho no documento" : undefined} onClick={() => viewer.current?.jumpTo({ page: e.page, text: e.jump })}><div className="ev"><small>{e.label}</small>{e.text}</div></button>)
             : terms.length ? <div className="ev"><small>Evidência · Objeto</small>{o.objeto}</div> : <div className="ev"><small>Sem evidência</small>Nenhum termo SisnacMed foi encontrado no objeto desta licitação.</div>}
           {terms.length > 0 && <div className="acc">{acc ? <Ring v={ringV}/> : <Ring v={0}/>}<div className="kw">{terms.map((k) => { const n = acc?.find((x) => x.k === k)?.n ?? null; const pct = n == null ? 0 : n > 0 ? 100 : 0;
-            return <div key={k} className={`kwr ${pct ? "" : "zero"}`}><span className="nm" title={k}>{k}</span><span className="pc">{n == null ? "…" : `${pct}%`}</span><div className="tr"><span style={{ width: `${pct}%` }}/></div><span className="oc">{n == null ? "aguardando o documento" : n ? `${n}× no documento aberto` : "não aparece no documento aberto"}</span></div>; })}</div></div>}
-          {terms.length > 0 && <p className="accnote">{acc ? `${found} de ${acc.length} palavras-chave aparecem no documento aberto.` : "A conferência começa quando o documento terminar de carregar."} A aderência de {o.aderencia_percentual}% vem do texto do objeto no PNCP.</p>}
+            return <div key={k} className={`kwr ${pct ? "" : "zero"}`}><span className="nm" title={k}>{k}</span><span className="pc">{n == null ? "…" : `${n}×`}</span><div className="tr"><span style={{ width: `${pct}%` }}/></div><span className="oc">{n == null ? "aguardando o documento" : n ? "no documento aberto" : "não aparece no documento aberto"}</span></div>; })}</div></div>}
+          {terms.length > 0 && <p className="accnote">A aderência de {o.aderencia_percentual}% vem do texto do objeto no PNCP.</p>}
           {extra && extra.length > 0 && <div className="kw-more"><small>Outros termos do Mapa de termos neste documento</small><div>{extra.slice(0, 16).map((x) => <button key={x.k} type="button" className="pchip" onClick={() => goToTerm(x.k)}>{x.k} · {x.n}×</button>)}{extra.length > 16 && <span className="pchip">+{extra.length - 16}</span>}</div></div>}
         </div>
       </div>
       <aside className="card ask" aria-label="Faça buscas no edital">
         <div className="card-h"><div><h2>Faça buscas no edital</h2><small>Pergunte qualquer coisa sobre o edital: o que ele está solicitando, uma dúvida sobre um item, uma sugestão para a proposta. A API do Claude lê o edital e os anexos e responde citando o documento e a página.</small></div></div>
         <div className="chat" aria-live="polite">
-          {!turns.length && <div className="msg a">{payload?.documents.length ? `${payload.documents.length} ${payload.documents.length === 1 ? "documento lido" : "documentos lidos"}. Escreva sua pergunta abaixo.` : "Na primeira pergunta, o Radar lê o edital e os anexos do PNCP. Isso pode levar de 1 a 2 minutos; as perguntas seguintes são mais rápidas."}</div>}
+          {!turns.length && <div className="msg a">{readCount ? `${readCount} ${readCount === 1 ? "documento lido" : "documentos lidos"}. Escreva sua pergunta abaixo.` : "Na primeira pergunta, o Radar lê o edital e os anexos do PNCP. Isso pode levar de 1 a 2 minutos; as perguntas seguintes são mais rápidas."}</div>}
           {turns.map((t, i) => <div key={i} className="turn">
             <div className="msg q">{t.label}</div>
             {t.pending ? <div className="msg a wait">{busy === "docs" ? "Lendo o edital e os anexos…" : "O Claude está lendo o edital para responder…"}</div>
@@ -203,7 +208,7 @@ export default function EditalPage() {
     </div>
 
     <div className="mirror" ref={mirror}>
-      {file ? <PdfViewer ref={viewer} key={file.key} src={file.src} fallbackSrc={file.fallback} downloadHref={file.download} title={`${file.name} · ${o.orgao}`} terms={markTerms} evidence={evidenceTexts} onReady={(count) => setCounter(() => count)}/>
+      {file ? <PdfViewer ref={viewer} key={file.key} src={file.src} fallbackSrc={file.fallback} downloadHref={file.download} title={`${file.name} · ${o.orgao}`} terms={markTerms} onReady={(count) => setCounter(() => count)}/>
         : files && <div className="card empty"><b>Documento ainda não disponível</b><br/>{filesError ? "O PNCP não entregou o arquivo ao Radar. Use o botão “Enviar o PDF do edital” acima." : "O PNCP não publicou arquivos para esta compra."}</div>}
     </div>
   </section>;

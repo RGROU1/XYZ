@@ -4,6 +4,8 @@ import { getSupabaseAdmin } from "@/lib/server/supabase";
 import { rejectCrossSiteMutation } from "@/lib/server/http";
 
 export const runtime = "nodejs";
+// Região São Paulo: a pergunta pode baixar os anexos do PNCP, que falha a partir dos EUA.
+export const preferredRegion = "gru1";
 export const maxDuration = 300;
 type Context = { params: Promise<{ id: string }> };
 
