@@ -37,24 +37,24 @@ export const VERDICT_ADERENCIA: Record<JudgeVerdict, number> = { compra: 0.9, ta
  */
 export const CATALOGO: Record<string, { vende: string; nao_e: string }> = {
   cozinha: {
-    vende: "carro térmico hospitalar (quente/frio ou térmico simples), carrinho de distribuição de refeições e dietas para leitos, módulo de distribuição térmica, bandeja térmica hospitalar, louça/porcelana hospitalar, cúpula térmica e utensílios de porcionamento e distribuição de dietas a pacientes (linha tipo Burlodge).",
-    nao_e: "refeição pronta ou terceirizada, merenda, marmitex; utensílios e equipamentos de cozinha comuns (panelas, fogão, forno, liquidificador, geladeira, buffet, cubas) e materiais de copa e cozinha para escolas, secretarias, CRAS, policlínicas ou órgãos administrativos, sem distribuição de refeições a pacientes.",
+    vende: "carro térmico hospitalar (quente/frio ou térmico simples), carrinho de distribuição de refeições e dietas para leitos, módulo de distribuição térmica, bandeja térmica hospitalar, cúpula térmica, tampa de prato (linha tipo Burlodge); louça, porcelana e cerâmica hospitalar para servir pacientes internados: pote redondo 150/300/450 ml, porcelana redonda, prato com divisórias, xícara com pires, bule e saladeira com tampa, travessa.",
+    nao_e: "refeição pronta ou terceirizada, merenda, self-service, marmitex; equipamentos de cozinha comuns (panelas, fogão, forno, liquidificador, geladeira, buffet, cubas); louças e utensílios de copa e cozinha para escolas, secretarias, CRAS, ambulatórios, policlínicas ou órgãos administrativos, sem servir refeições a pacientes internados.",
   },
   dispensarios: {
-    vende: "dispensário eletrônico ou automatizado de medicamentos, armário de dispensação com controle de acesso, gavetas inteligentes, geladeira inteligente (com controle de acesso e rastreabilidade) para medicamentos, sistemas de circuito fechado e rastreabilidade de medicação.",
+    vende: "dispensário eletrônico, automático ou inteligente de medicamentos (ADC), armário eletrônico ou automatizado de dispensação com controle de acesso, gavetas inteligentes com trava eletrônica e Pick-to-Light, geladeira inteligente para termolábeis, estação automatizada de dispensação, sistemas de circuito fechado e rastreabilidade de medicação (linhas Medlocker e Supply Point).",
     nao_e: "armário comum de aço ou de escritório, guarda-volumes, estante, carro de medicação ou de emergência comum sem automação, câmara ou geladeira comum de vacinas/medicamentos, dispensador de sabonete, álcool ou clorexidina, compra de medicamentos.",
   },
   enfermagem: {
-    vende: "localizador ou visualizador de veias (venoscópio, fleboscópio, infravermelho/NIR, transiluminador) e triturador/macerador de comprimidos hospitalar com sachês.",
-    nao_e: "ultrassom, kits de punção guiada, cateteres, PICC, agulhas, materiais e insumos de enfermagem em geral, triturador ou processador de alimentos, moedor.",
+    vende: "localizador, visualizador, projetor ou scanner de veias (venoscópio, fleboscópio, infravermelho/NIR, transiluminador; linhas Easy Vein e Toucan) e triturador/macerador/pulverizador de comprimidos hospitalar com sachês descartáveis (linhas Easy Crusher e Silent Knight).",
+    nao_e: "ultrassom, kits de punção guiada, cateteres, PICC, agulhas, sondas, dietas e equipos enterais, materiais e insumos de enfermagem em geral, triturador ou processador de alimentos, moedor de café.",
   },
   infusoes: {
-    vende: "conectores de sistema fechado sem agulha, dispositivos e conjuntos de transferência em sistema fechado (nutrição parenteral e quimioterápicos), bolsas EVA vazias para manipulação de nutrição parenteral, bolsas e equipos fotossensíveis, insumos e sistemas para manipulação estéril de nutrição parenteral e quimioterápicos.",
-    nao_e: "a própria nutrição parenteral ou enteral (pronta, industrializada, bolsa tricompartimentada ou manipulada por terceiros), serviço de manipulação, medicamentos e quimioterápicos, bomba de infusão e seu equipo, equipos comuns (macrogotas, microgotas, gravitacionais), extensores e seringas comuns, cateteres, bolsas de sangue e equipamentos de hemoterapia, material médico-hospitalar genérico.",
+    vende: "conectores de sistema fechado sem agulha (Clave, valvulados, luer lock, de frasco), dispositivos e conjuntos de transferência de fluidos, adaptadores e acessos para frasco com filtro, bolsas EVA vazias para nutrição parenteral, bolsas e equipos fotossensíveis para quimioterapia, insumos para preenchimento de bomba de infusão e de seringa, bolsas de lavagem e de calibração, agitador de frascos e insumos para manipulação estéril de nutrição parenteral e quimioterápicos.",
+    nao_e: "a própria nutrição parenteral ou enteral (pronta, industrializada, bolsa tricompartimentada ou manipulada por terceiros), serviço de manipulação, medicamentos e quimioterápicos, a bomba de infusão (o equipamento), equipos gravitacionais comuns (macrogotas, microgotas), extensores e seringas comuns, cateteres de uso geral (venoso periférico, PICC), bolsas de sangue e equipamentos de hemoterapia, material médico-hospitalar genérico.",
   },
   unitarizadora: {
-    vende: "unitarizadora de comprimidos/medicamentos, cortador de blister entre alvéolos, emblistadeira, envelopadora de comprimidos, sistema de dose unitária hospitalar.",
-    nao_e: "embaladora industrial de alimentos, compra de medicamentos já unitarizados pela indústria.",
+    vende: "unitarizadora de comprimidos, ampolas ou medicamentos, cortador de blister entre alvéolos sem violação, emblistadeira, desblistadeira hospitalar, envelopadora de comprimidos, sistema de dose unitária, etiquetadora de medicamento e rotuladora de blister (linhas Total Pack e KitPac). O consumível da máquina (bobina, papel, ribbon) é do segmento insumos.",
+    nao_e: "embaladora industrial de alimentos, compra de medicamentos já unitarizados pela indústria, compra de medicamentos.",
   },
   insumos: {
     vende: "bobinas, filmes e papéis em rolo e saquinhos/sachês para unitarização de doses de medicamentos, ribbon para impressora de unitarizadora, embalagens para dose unitária com ou sem tarja.",

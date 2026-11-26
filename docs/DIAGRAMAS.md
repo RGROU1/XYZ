@@ -258,7 +258,7 @@ flowchart TB
 
 | Conceito | Explicação | Situação no Radar |
 |---|---|---|
-| Neural | Parte que entende o sentido do texto, mesmo quando o edital não usa as palavras esperadas | Ativa: o Claude Haiku compara o edital com os perfis dos 7 segmentos (319 descrições fixas no código, mais os termos ativos do Mapa de termos) |
+| Neural | Parte que entende o sentido do texto, mesmo quando o edital não usa as palavras esperadas | Ativa: o Claude Haiku compara o edital com os perfis dos 7 segmentos (190 descrições fixas no código, mais os termos ativos do Mapa de termos) |
 | Simbólico | Regras explícitas definidas pela equipe comercial: palavras que confirmam, reforçam ou excluem | Ativa: Mapa de termos, com âncoras, contextos e exclusões por segmento |
 | Chunk | Trecho do documento. O edital é dividido em pedaços menores para ser processado e localizado | Ativo: trechos de cerca de 1.000 tokens com sobreposição de 150, guardados com página e seção |
 | Embedding | Representação numérica do significado de um texto, que permite medir semelhança entre textos | Implementado, não ativo (ver seção seguinte) |

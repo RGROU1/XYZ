@@ -3,6 +3,7 @@ import { passesHealthGate } from "@/lib/server/cascade/context-triage";
 import { evaluateEdital, type NeuroTerm, type SegmentEvaluation } from "@/lib/server/neuro/score";
 import { applyJudge, JUDGE_MODEL, judgeEditais, SIEVE_MIN } from "@/lib/server/neuro/judge";
 import { bestAderencia, buildProfiles, fetchPncpItems, GRAY_ZONE, semanticProvider, semanticScores, textWithItems, type PncpItem, type ProfileTerm, type SemanticVerdict } from "@/lib/server/neuro/semantic";
+import { SEGMENT_PROFILES } from "@/lib/server/neuro/segment-profiles";
 import type { SegmentScore } from "@/lib/server/scoring";
 
 /**
@@ -73,6 +74,8 @@ export function neuroScores(evaluations: SegmentEvaluation[]): SegmentScore[] {
  */
 export async function neuroClassify(candidates: NeuroCandidate[], terms: Array<NeuroTerm & ProfileTerm>, segments: string[], budgetMs: number, reuse: Map<string, SemanticVerdict> = new Map()) {
   const started = Date.now();
+  // Só entra na leitura o segmento que tem perfil em segment-profiles.ts (fonte da verdade dos segmentos).
+  segments = segments.filter((segment) => segment in SEGMENT_PROFILES);
   const provider = semanticProvider();
   const profiles = buildProfiles(terms.filter((term) => segments.includes(term.grupo_vocabulario_id)));
   const verdicts = new Map([...reuse].filter(([, verdict]) => verdict.juiz));

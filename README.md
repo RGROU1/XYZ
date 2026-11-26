@@ -183,7 +183,7 @@ Os perfis resultam da união de duas fontes (`buildProfiles`):
 
 | Fonte | Conteúdo | Manutenção |
 |---|---|---|
-| `lib/server/neuro/segment-profiles.ts` | 319 contextos de referência elaborados com a equipe comercial: cozinha 58, infusões 51, enfermagem 50, dispensários 46, unitarizadora 43, RSS 36, insumos 35 | Versionada no código |
+| `lib/server/neuro/segment-profiles.ts` | 190 contextos de referência elaborados com a equipe comercial (positivos e negativos): cozinha 51, RSS 36, insumos 35, dispensários 27, enfermagem 15, infusões 15, unitarizadora 11. O catálogo de produtos por segmento usado pelo juiz final fica em `lib/server/neuro/judge.ts` e prevalece sobre os perfis em caso de conflito | Versionada no código |
 | Tabela `mapa_termos` | Cada termo ativo, com sua observação e narrativa. Âncoras e contextos tornam-se positivos; exclusões tornam-se negativos | Editável pela interface, vigente a partir da coleta seguinte |
 
 **Rubrica de calibração.** O modelo recebe uma escala fixa, que garante significado estável à nota entre execuções:
