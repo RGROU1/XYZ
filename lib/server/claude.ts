@@ -270,6 +270,8 @@ export async function askEdital(db: DatabaseClient, licitacaoId: string, mode: E
       citations.push({ ...item, excerpt: item.excerpt.slice(0, 600) });
     }
   }
+  // A tela mostra texto simples: remove negrito e títulos em Markdown que o modelo às vezes usa.
+  answer = answer.replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
   if (message.stop_reason === "max_tokens") answer += "\n\n(Resposta interrompida pelo limite de tamanho. Faça uma pergunta mais específica.)";
 
   const servedBy = message.model || CLAUDE_MODEL;
