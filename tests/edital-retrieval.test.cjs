@@ -62,3 +62,20 @@ test('custo estimado por modelo', () => {
   assert.equal(r.estimateCostUsd('claude-opus-5-5', { input_tokens: 1_000_000, output_tokens: 0 }), 4);
   assert.equal(r.estimateCostUsd('claude-sonnet-5-5', { input_tokens: 20_000, output_tokens: 2_000 }), 0.06);
 });
+
+const evInput = fs.readFileSync(path.join(__dirname, '..', 'lib/shared/evidence-display.ts'), 'utf8');
+fs.writeFileSync(path.join(temporary, 'ev.cjs'), ts.transpileModule(evInput, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText);
+const ev = require(path.join(temporary, 'ev.cjs'));
+const header = 'Rua das Flores 10, Centro.\nCidade - MG - CEP 35000-000\nTelefone: 33 3333-3333\n';
+
+test('evidências sem cabeçalho repetido e sem duplicatas', () => {
+  const out = ev.cleanEvidence([
+    { fonte: 'objeto da contratação no PNCP', termo: 'NUTRIÇÃO PARENTERAL', trecho: 'Aquisição de nutrição parenteral pronta para uso do Hospital Municipal' },
+    { fonte: 'Edital', termo: 'NUTRIÇÃO PARENTERAL', pagina: 1, trecho: `${header}Página 1 de 52\nOBJETO\nAquisição de nutrição parenteral pronta para uso do Hospital Municipal` },
+    { fonte: 'Edital', termo: 'NUTRIÇÃO PARENTERAL', pagina: 2, trecho: `${header}Página 2 de 52\nPreâmbulo do pregão sem o termo` },
+    { fonte: 'Edital', termo: 'NUTRIÇÃO PARENTERAL', pagina: 21, trecho: `${header}Página 21 de 52\nNUTRIÇÃO PARENTERAL PERIFÉRICA em bolsa de tripla câmara de 1500 ml` },
+  ]);
+  assert.equal(out.length, 2);
+  assert.ok(out.every((e) => !/Telefone|Página \d+ de/.test(e.text)));
+  assert.equal(out[1].page, 21);
+});
